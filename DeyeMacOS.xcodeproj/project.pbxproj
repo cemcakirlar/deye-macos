@@ -39,6 +39,11 @@
 		AA0000000000000000000314 /* Formatters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84A7B2874AD04C8D8DDE3335 /* Formatters.swift */; };
 		AA0000000000000000000315 /* DeyeAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 416945E9DED54BF2B31C1E8C /* DeyeAPI.swift */; };
 		AA0000000000000000000316 /* CryptoHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65B49755A8DC4164881994DC /* CryptoHelper.swift */; };
+		EE2000000000000000000001 /* KeychainClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE1000000000000000000001 /* KeychainClient.swift */; };
+		EE2000000000000000000002 /* KeychainClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE1000000000000000000001 /* KeychainClient.swift */; };
+		EE2000000000000000000003 /* CredentialStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 002F056335D94250971B956C /* CredentialStore.swift */; };
+		EE2000000000000000000004 /* CredentialStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE1000000000000000000002 /* CredentialStoreTests.swift */; };
+		EE2000000000000000000005 /* KeychainClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE1000000000000000000003 /* KeychainClientTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -72,6 +77,9 @@
 		AA0000000000000000000203 /* FormattersTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeyeMacOSTests/FormattersTests.swift; sourceTree = "<group>"; };
 		AA0000000000000000000204 /* DeyeModelsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeyeMacOSTests/DeyeModelsTests.swift; sourceTree = "<group>"; };
 		AA0000000000000000000205 /* DeyeAPITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeyeMacOSTests/DeyeAPITests.swift; sourceTree = "<group>"; };
+		EE1000000000000000000001 /* KeychainClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DeyeMacOS/Services/KeychainClient.swift"; sourceTree = "<group>"; };
+		EE1000000000000000000002 /* CredentialStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeyeMacOSTests/CredentialStoreTests.swift; sourceTree = "<group>"; };
+		EE1000000000000000000003 /* KeychainClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeyeMacOSTests/KeychainClientTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -138,6 +146,7 @@
 			children = (
 				416945E9DED54BF2B31C1E8C /* DeyeAPI.swift */,
 				002F056335D94250971B956C /* CredentialStore.swift */,
+				EE1000000000000000000001 /* KeychainClient.swift */,
 				65B49755A8DC4164881994DC /* CryptoHelper.swift */,
 				84A7B2874AD04C8D8DDE3335 /* Formatters.swift */,
 				8F5B02D3C9E7501FAB2D4E66 /* WindowManager.swift */,
@@ -188,6 +197,8 @@
 				AA0000000000000000000203 /* FormattersTests.swift */,
 				AA0000000000000000000204 /* DeyeModelsTests.swift */,
 				AA0000000000000000000205 /* DeyeAPITests.swift */,
+				EE1000000000000000000002 /* CredentialStoreTests.swift */,
+				EE1000000000000000000003 /* KeychainClientTests.swift */,
 			);
 			name = DeyeMacOSTests;
 			sourceTree = "<group>";
@@ -295,6 +306,7 @@
 				E1DB0088A9494306A88F00B0 /* StationSnapshot.swift in Sources */,
 				2990BCC9CCFD4DBCAEC66650 /* DeyeAPI.swift in Sources */,
 				5F60CDFA99084044BC3F6827 /* CredentialStore.swift in Sources */,
+				EE2000000000000000000001 /* KeychainClient.swift in Sources */,
 				A9B30CC9806B49DE9DDB1473 /* CryptoHelper.swift in Sources */,
 				C91CD1170A8D4FFC80AB8ADF /* Formatters.swift in Sources */,
 				7E4A91C2B8D64F0E9A1C3D55 /* WindowManager.swift in Sources */,
@@ -321,11 +333,15 @@
 				AA0000000000000000000314 /* Formatters.swift in Sources */,
 				AA0000000000000000000315 /* DeyeAPI.swift in Sources */,
 				AA0000000000000000000316 /* CryptoHelper.swift in Sources */,
+				EE2000000000000000000003 /* CredentialStore.swift in Sources */,
+				EE2000000000000000000002 /* KeychainClient.swift in Sources */,
 				AA0000000000000000000301 /* StationSnapshotTests.swift in Sources */,
 				AA0000000000000000000302 /* AppConfigTests.swift in Sources */,
 				AA0000000000000000000303 /* FormattersTests.swift in Sources */,
 				AA0000000000000000000304 /* DeyeModelsTests.swift in Sources */,
 				AA0000000000000000000305 /* DeyeAPITests.swift in Sources */,
+				EE2000000000000000000004 /* CredentialStoreTests.swift in Sources */,
+				EE2000000000000000000005 /* KeychainClientTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

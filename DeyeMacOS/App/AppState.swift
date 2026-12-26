@@ -88,17 +88,12 @@ public final class AppState: ObservableObject {
     private var cachedToken: String?
     private var refreshTimer: AnyCancellable?
     private let userDefaults = UserDefaults.standard
+    private let credentialStore = CredentialStore.shared
 
     // Keys for UserDefaults
     private enum Keys {
         static let cachedSnapshot = "deye_cached_snapshot"
         static let cachedStations = "deye_cached_stations"
-    }
-
-    private enum CredentialKeys {
-        static let appSecret = "app_secret"
-        static let password = "password"
-        static let accessToken = "access_token"
     }
 
     // MARK: - Initializer
@@ -119,16 +114,36 @@ public final class AppState: ObservableObject {
     // MARK: - Persistence & Setup
 
     private func loadStoredConfiguration() {
-        let savedSecret = CredentialStore.get(key: CredentialKeys.appSecret) ?? ""
-        let savedPassword = CredentialStore.get(key: CredentialKeys.password) ?? ""
-        self.cachedToken = CredentialStore.get(key: CredentialKeys.accessToken)
+        do {
+            try credentialStore.migrateLegacyValuesIfNeeded()
+        } catch {
+            self.errorMessage = "Kayıtlı kimlik bilgileri Keychain'e taşınamadı: \(error.localizedDescription)"
+        }
 
-        self.credentials = Credentials(
-            appId: config.appId,
-            appSecret: savedSecret,
-            emailOrUsername: config.emailOrUsername,
-            password: savedPassword
-        )
+        do {
+            let savedSecret = try credentialStore.get(.appSecret) ?? ""
+            let savedPassword = try credentialStore.get(.password) ?? ""
+            self.cachedToken = try credentialStore.get(.accessToken)
+            self.credentials = Credentials(
+                appId: config.appId,
+                appSecret: savedSecret,
+                emailOrUsername: config.emailOrUsername,
+                password: savedPassword
+            )
+        } catch {
+            self.cachedToken = nil
+            self.credentials = Credentials(
+                appId: config.appId,
+                appSecret: "",
+                emailOrUsername: config.emailOrUsername,
+                password: ""
+            )
+            if let keychainError = error as? KeychainError, keychainError.isAuthorizationFailure {
+                self.errorMessage = "Kayıtlı kimlik bilgileri bu uygulama sürümünde okunamadı; lütfen tekrar giriş yapın."
+            } else {
+                self.errorMessage = "Kayıtlı kimlik bilgileri okunamadı: \(error.localizedDescription)"
+            }
+        }
 
         if let data = userDefaults.data(forKey: Keys.cachedStations),
            let cachedStations = try? JSONDecoder().decode([StationItem].self, from: data) {
@@ -151,13 +166,13 @@ public final class AppState: ObservableObject {
         self.isLoggedIn = credentials.isValid
     }
 
-    public func saveCredentials(_ newCredentials: Credentials) {
+    public func saveCredentials(_ newCredentials: Credentials) throws {
         self.credentials = newCredentials
         config.appId = newCredentials.appId
         config.emailOrUsername = newCredentials.emailOrUsername
         config.save()
-        CredentialStore.save(key: CredentialKeys.appSecret, value: newCredentials.appSecret)
-        CredentialStore.save(key: CredentialKeys.password, value: newCredentials.password)
+        try credentialStore.save(newCredentials.appSecret, for: .appSecret)
+        try credentialStore.save(newCredentials.password, for: .password)
         self.isLoggedIn = newCredentials.isValid
     }
 
@@ -268,9 +283,15 @@ public final class AppState: ObservableObject {
                 targetBaseURL: targetCenter.resolvedURL
             )
             self.setDataCenter(targetCenter)
+            do {
+                try credentialStore.save(token, for: .accessToken)
+                try saveCredentials(credentials)
+            } catch {
+                self.errorMessage = "Kimlik bilgileri Keychain'e kaydedilemedi: \(error.localizedDescription)"
+                self.isLoading = false
+                return
+            }
             self.cachedToken = token
-            CredentialStore.save(key: CredentialKeys.accessToken, value: token)
-            saveCredentials(credentials)
             self.isLoggedIn = true
 
             await refresh()
@@ -289,7 +310,11 @@ public final class AppState: ObservableObject {
         self.stationSnapshots = [:]
         self.errorMessage = nil
 
-        CredentialStore.clearAll()
+        do {
+            try credentialStore.clearAll()
+        } catch {
+            self.errorMessage = "Kimlik bilgileri temizlenemedi: \(error.localizedDescription)"
+        }
         config.clearAccount()
         userDefaults.removeObject(forKey: Keys.cachedSnapshot)
         userDefaults.removeObject(forKey: Keys.cachedStations)
@@ -399,8 +424,8 @@ public final class AppState: ObservableObject {
             rawPassword: credentials.password,
             targetBaseURL: selectedDataCenter.resolvedURL
         )
+        try credentialStore.save(token, for: .accessToken)
         self.cachedToken = token
-        CredentialStore.save(key: CredentialKeys.accessToken, value: token)
         return token
     }
 }

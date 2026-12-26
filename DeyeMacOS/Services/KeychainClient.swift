@@ -1,0 +1,146 @@
+import Foundation
+import Security
+
+/// Errors surfaced by the Keychain wrapper.
+public enum KeychainError: Error, Equatable, LocalizedError, Sendable {
+    case unexpectedStatus(OSStatus)
+    case invalidData
+
+    public var errorDescription: String? {
+        switch self {
+        case .unexpectedStatus(let status):
+            let detail = SecCopyErrorMessageString(status, nil) as String? ?? "unknown error"
+            return "Keychain hatası (\(status)): \(detail)"
+        case .invalidData:
+            return "Keychain verisi okunamadı."
+        }
+    }
+
+    /// True when the legacy file-based keychain refused access (for example because an
+    /// ad-hoc signed build changed its cdhash since the item was created).
+    public var isAuthorizationFailure: Bool {
+        guard case .unexpectedStatus(let status) = self else { return false }
+        return status == errSecAuthFailed || status == errSecInteractionNotAllowed
+    }
+}
+
+/// Raw Security-framework operations, injectable so the wrapper can be tested without
+/// touching the real Keychain.
+public protocol KeychainItemBackend: Sendable {
+    func add(_ attributes: [String: Any]) -> OSStatus
+    func copyMatching(_ query: [String: Any]) -> (status: OSStatus, result: CFTypeRef?)
+    func delete(_ query: [String: Any]) -> OSStatus
+}
+
+/// Production backend backed by `SecItemAdd` / `SecItemCopyMatching` / `SecItemDelete`.
+///
+/// Uses the default macOS file-based keychain (the data protection keychain requires
+/// restricted keychain-access-groups entitlements that ad-hoc local builds cannot get).
+/// User interaction is disabled before every call so an ACL mismatch returns
+/// `errSecAuthFailed` instead of blocking the menu-bar app on a system password prompt.
+public struct SystemKeychainBackend: KeychainItemBackend {
+    public init() {}
+
+    public func add(_ attributes: [String: Any]) -> OSStatus {
+        suppressUserInteraction()
+        return SecItemAdd(attributes as CFDictionary, nil)
+    }
+
+    public func copyMatching(_ query: [String: Any]) -> (status: OSStatus, result: CFTypeRef?) {
+        suppressUserInteraction()
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        return (status, result)
+    }
+
+    public func delete(_ query: [String: Any]) -> OSStatus {
+        suppressUserInteraction()
+        return SecItemDelete(query as CFDictionary)
+    }
+
+    private func suppressUserInteraction() {
+        _ = SecKeychainSetUserInteractionAllowed(false)
+    }
+}
+
+/// High-level string Keychain API used by `CredentialStore`.
+public protocol KeychainClient: Sendable {
+    func read(service: String, account: String) throws -> String?
+    func save(service: String, account: String, value: String) throws
+    func delete(service: String, account: String) throws
+}
+
+/// Maps `CredentialStore` operations onto generic-password Keychain items.
+public struct SystemKeychainClient: KeychainClient {
+    private let backend: KeychainItemBackend
+    private let accessibility: String
+
+    public init(
+        backend: KeychainItemBackend = SystemKeychainBackend(),
+        accessibility: String = kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String
+    ) {
+        self.backend = backend
+        self.accessibility = accessibility
+    }
+
+    public func read(service: String, account: String) throws -> String? {
+        var query = baseQuery(service: service, account: account)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+
+        let (status, result) = backend.copyMatching(query)
+        switch status {
+        case errSecSuccess:
+            guard let data = result as? Data,
+                  let value = String(data: data, encoding: .utf8) else {
+                throw KeychainError.invalidData
+            }
+            return value
+        case errSecItemNotFound:
+            return nil
+        default:
+            throw KeychainError.unexpectedStatus(status)
+        }
+    }
+
+    public func save(service: String, account: String, value: String) throws {
+        var attributes = baseQuery(service: service, account: account)
+        attributes[kSecValueData as String] = Data(value.utf8)
+        attributes[kSecAttrAccessible as String] = accessibility
+
+        let addStatus = backend.add(attributes)
+        switch addStatus {
+        case errSecSuccess:
+            return
+        case errSecDuplicateItem:
+            // Delete + re-add instead of SecItemUpdate: updating keeps the item's
+            // legacy ACL bound to the old binary, while re-adding binds it to the
+            // current one (so a rebuilt ad-hoc app can read what it just wrote).
+            let deleteStatus = backend.delete(baseQuery(service: service, account: account))
+            guard deleteStatus == errSecSuccess || deleteStatus == errSecItemNotFound else {
+                throw KeychainError.unexpectedStatus(deleteStatus)
+            }
+            let readdStatus = backend.add(attributes)
+            guard readdStatus == errSecSuccess else {
+                throw KeychainError.unexpectedStatus(readdStatus)
+            }
+        default:
+            throw KeychainError.unexpectedStatus(addStatus)
+        }
+    }
+
+    public func delete(service: String, account: String) throws {
+        let status = backend.delete(baseQuery(service: service, account: account))
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw KeychainError.unexpectedStatus(status)
+        }
+    }
+
+    private func baseQuery(service: String, account: String) -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword as String,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+    }
+}
