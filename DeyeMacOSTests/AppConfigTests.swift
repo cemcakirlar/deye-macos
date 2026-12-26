@@ -1,27 +1,18 @@
 import XCTest
 
 final class AppConfigTests: XCTestCase {
-    private var suiteName = ""
+    private let suiteName = "com.deye.DeyeMacOSTests.AppConfig"
     private var defaults: UserDefaults!
 
     override func setUp() {
         super.setUp()
-        suiteName = "com.deye.DeyeMacOSTests.AppConfig.\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suiteName)
         defaults.removePersistentDomain(forName: suiteName)
     }
 
     override func tearDown() {
         defaults.removePersistentDomain(forName: suiteName)
-        defaults.synchronize()
         defaults = nil
-
-        // cfprefsd can keep an empty suite plist after removePersistentDomain; remove the file too.
-        let plistURL = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Preferences/\(suiteName).plist")
-        try? FileManager.default.removeItem(at: plistURL)
-
-        suiteName = ""
         super.tearDown()
     }
 
