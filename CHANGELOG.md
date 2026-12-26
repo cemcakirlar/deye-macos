@@ -3,6 +3,8 @@
 All notable changes to the Deye Solar Monitor for macOS project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+> **macOS Gatekeeper note:** Because this open-source build is distributed outside the Mac App Store without a paid Apple Developer ID, macOS Gatekeeper may show a warning on first launch after downloading from GitHub Releases. See [Installing from GitHub Releases (macOS Gatekeeper)](README.md#3-installing-from-github-releases-macos-gatekeeper) in the README for the one-time `xattr -cr` command and the **System Settings ➔ Privacy & Security ➔ Open Anyway** alternative.
+
 ## [v1.0.4] - 2026-09-26
 
 ### 🚀 Features
@@ -19,19 +21,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Revert "chore(release): v1.1.0" (`51ae979`)
 - merge: Dock/Login settings, Başlangıç tab, popover gear (`f3d497c`)
 
----
-
-### 🍏 macOS Installation & Gatekeeper Note
-Because this open-source build is distributed outside the Mac App Store without a paid Apple Developer ID, macOS Gatekeeper may show a warning (*"Apple could not verify..."*) on first launch.
-
-**To open the app, run this single command in Terminal:**
-```bash
-xattr -cr "/Applications/Deye Solar Monitor.app"
-```
-*Alternatively, open **System Settings ➔ Privacy & Security** and click **Open Anyway**.* 
-
-
-
 ## [v1.0.3] - 2026-09-24
 
 ### 🐛 Bug Fixes
@@ -39,19 +28,6 @@ xattr -cr "/Applications/Deye Solar Monitor.app"
 
 ### 🔧 Maintenance & Tooling
 - chore(scripts): fix eof handling in changelog parser (`216453b`)
-
----
-
-### 🍏 macOS Installation & Gatekeeper Note
-Because this open-source build is distributed outside the Mac App Store without a paid Apple Developer ID, macOS Gatekeeper may show a warning (*"Apple could not verify..."*) on first launch.
-
-**To open the app, run this single command in Terminal:**
-```bash
-xattr -cr "/Applications/Deye Solar Monitor.app"
-```
-*Alternatively, open **System Settings ➔ Privacy & Security** and click **Open Anyway**.* 
-
-
 
 ## [v1.0.2] - 2026-09-24
 
@@ -63,37 +39,11 @@ xattr -cr "/Applications/Deye Solar Monitor.app"
 ### 🔧 Maintenance & Tooling
 - docs: add window and settings refactor prompts (`159c653`)
 
----
-
-### 🍏 macOS Installation & Gatekeeper Note
-Because this open-source build is distributed outside the Mac App Store without a paid Apple Developer ID, macOS Gatekeeper may show a warning (*"Apple could not verify..."*) on first launch.
-
-**To open the app, run this single command in Terminal:**
-```bash
-xattr -cr "/Applications/Deye Solar Monitor.app"
-```
-*Alternatively, open **System Settings ➔ Privacy & Security** and click **Open Anyway**.* 
-
-
-
 ## [v1.0.1] - 2026-09-24
 
 ### 🚀 Features
 - feat: allow user-selected and custom Deye data centers at login (`ec79c29`)
 - feat: add directional power thresholds and fix grid import/export sign convention (`3f62ec7`)
-
----
-
-### 🍏 macOS Installation & Gatekeeper Note
-Because this open-source build is distributed outside the Mac App Store without a paid Apple Developer ID, macOS Gatekeeper may show a warning (*"Apple could not verify..."*) on first launch.
-
-**To open the app, run this single command in Terminal:**
-```bash
-xattr -cr "/Applications/Deye Solar Monitor.app"
-```
-*Alternatively, open **System Settings ➔ Privacy & Security** and click **Open Anyway**.* 
-
-
 
 ## [v1.0.0] - 2026-09-24
 
