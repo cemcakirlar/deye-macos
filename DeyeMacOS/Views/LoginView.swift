@@ -195,7 +195,7 @@ public struct LoginView: View {
                 Image(systemName: "lock.shield.fill")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Text("Kimlik bilgileriniz cihazınızda uygulamanın korumalı yerel alanında (App Sandbox) saklanır.")
+                Text("Kimlik bilgileriniz macOS Anahtar Zinciri'nde saklanır. Yerel (ad-hoc) derlemelerde uygulama güncellenince yeniden giriş gerekebilir.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }

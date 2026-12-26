@@ -306,6 +306,83 @@ final class CredentialStoreTests: XCTestCase {
         XCTAssertNil(defaults.object(forKey: "deye_cred_password"))
     }
 
+    func testMigrationDoesNotOverwriteExistingKeychainValueAndRemovesLegacyKey() throws {
+        try store.save("fresh-secret", for: .appSecret)
+        try store.save("fresh-token", for: .accessToken)
+        let savesBeforeMigration = keychain.saveCalls.count
+        defaults.set("stale-secret", forKey: "deye_cred_app_secret")
+        defaults.set(Data("older-stale-secret".utf8).base64EncodedString(), forKey: "deye_sec_store_deye_app_secret")
+        defaults.set("stale-token", forKey: "deye_cred_access_token")
+
+        let summary = try store.migrateLegacyValuesIfNeeded()
+
+        XCTAssertTrue(summary.migratedKeys.isEmpty)
+        XCTAssertEqual(
+            Set(summary.removedLegacyKeys),
+            Set([
+                "deye_cred_app_secret",
+                "deye_sec_store_deye_app_secret",
+                "deye_cred_access_token",
+            ])
+        )
+        XCTAssertEqual(try store.get(.appSecret), "fresh-secret")
+        XCTAssertEqual(try store.get(.accessToken), "fresh-token")
+        XCTAssertEqual(keychain.saveCalls.count, savesBeforeMigration)
+        XCTAssertNil(defaults.object(forKey: "deye_cred_app_secret"))
+        XCTAssertNil(defaults.object(forKey: "deye_sec_store_deye_app_secret"))
+        XCTAssertNil(defaults.object(forKey: "deye_cred_access_token"))
+    }
+
+    func testPartialMigrationFollowedByFreshValuesDoesNotOverwriteNewerKeychainValues() throws {
+        defaults.set("legacy-secret", forKey: "deye_cred_app_secret")
+        defaults.set("legacy-password", forKey: "deye_cred_password")
+        defaults.set("legacy-token", forKey: "deye_cred_access_token")
+        keychain.saveErrorsByAccount["password"] = KeychainError.unexpectedStatus(errSecAuthFailed)
+
+        XCTAssertThrowsError(try store.migrateLegacyValuesIfNeeded()) { error in
+            XCTAssertEqual(error as? KeychainError, .unexpectedStatus(errSecAuthFailed))
+        }
+        XCTAssertEqual(try store.get(.appSecret), "legacy-secret")
+        XCTAssertEqual(try store.get(.accessToken), "legacy-token")
+        XCTAssertEqual(defaults.string(forKey: "deye_cred_password"), "legacy-password")
+
+        // The app keeps running: a fresh login/token refresh stores newer values
+        // and clears the superseded legacy copies.
+        keychain.saveErrorsByAccount.removeValue(forKey: "password")
+        try store.save("new-password", for: .password)
+        try store.save("fresh-token", for: .accessToken)
+        XCTAssertEqual(try store.get(.password), "new-password")
+        XCTAssertEqual(try store.get(.accessToken), "fresh-token")
+        XCTAssertNil(defaults.object(forKey: "deye_cred_password"))
+        XCTAssertNil(defaults.object(forKey: "deye_cred_access_token"))
+
+        // A stale legacy copy reappears (e.g. another partial migration failure);
+        // the next launch must keep the newer Keychain value.
+        defaults.set("stale-token", forKey: "deye_cred_access_token")
+        let second = try store.migrateLegacyValuesIfNeeded()
+
+        XCTAssertTrue(second.migratedKeys.isEmpty)
+        XCTAssertEqual(second.removedLegacyKeys, ["deye_cred_access_token"])
+        XCTAssertEqual(try store.get(.password), "new-password")
+        XCTAssertEqual(try store.get(.accessToken), "fresh-token")
+        XCTAssertNil(defaults.object(forKey: "deye_cred_access_token"))
+    }
+
+    func testMigrationKeepsLegacyKeyWhenKeychainReadFails() throws {
+        defaults.set("legacy-password", forKey: "deye_cred_password")
+        defaults.set("legacy-token", forKey: "deye_cred_access_token")
+        keychain.readError = KeychainError.unexpectedStatus(errSecAuthFailed)
+
+        XCTAssertThrowsError(try store.migrateLegacyValuesIfNeeded()) { error in
+            XCTAssertEqual(error as? KeychainError, .unexpectedStatus(errSecAuthFailed))
+        }
+
+        XCTAssertEqual(defaults.string(forKey: "deye_cred_password"), "legacy-password")
+        XCTAssertEqual(defaults.string(forKey: "deye_cred_access_token"), "legacy-token")
+        XCTAssertTrue(keychain.saveCalls.isEmpty)
+        XCTAssertTrue(keychain.items.isEmpty)
+    }
+
     func testMigrationWithoutLegacyKeysDoesNothing() throws {
         let summary = try store.migrateLegacyValuesIfNeeded()
 

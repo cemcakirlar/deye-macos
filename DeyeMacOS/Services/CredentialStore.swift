@@ -77,10 +77,12 @@ public struct CredentialStore {
             return
         }
         try keychain.save(service: service, account: key.rawValue, value: trimmed)
+        removeLegacyDefaultsKeys(for: key)
     }
 
     public func delete(_ key: CredentialKey) throws {
         try keychain.delete(service: service, account: key.rawValue)
+        removeLegacyDefaultsKeys(for: key)
     }
 
     /// Removes every stored credential (all Keychain accounts and any legacy
@@ -109,6 +111,9 @@ public struct CredentialStore {
     /// Idempotent: once legacy keys are gone, repeated calls perform no Keychain
     /// writes. A legacy key is only deleted after its secret was saved successfully,
     /// so a failed save keeps the value for the next launch and throws the error.
+    /// If the Keychain already holds a value for a key (for example after a partial
+    /// migration followed by a fresh login or token refresh), the stale legacy key
+    /// is deleted without overwriting the newer Keychain value.
     @discardableResult
     public func migrateLegacyValuesIfNeeded() throws -> CredentialMigrationSummary {
         var summary = CredentialMigrationSummary()
@@ -141,6 +146,13 @@ public struct CredentialStore {
             }
 
             do {
+                if try keychain.read(service: service, account: key.rawValue) != nil {
+                    // The Keychain already has a newer value (e.g. stored by a later
+                    // login or token refresh after a partial migration); drop the
+                    // stale legacy copy without overwriting it.
+                    removeLegacyKeys(keysToRemove, summary: &summary)
+                    continue
+                }
                 try keychain.save(service: service, account: key.rawValue, value: trimmed)
                 removeLegacyKeys(keysToRemove, summary: &summary)
                 summary.migratedKeys.append(key)
@@ -181,6 +193,13 @@ public struct CredentialStore {
             return raw
         }
         return decoded
+    }
+
+    private func removeLegacyDefaultsKeys(for key: CredentialKey) {
+        defaults.removeObject(forKey: Self.legacyDefaultsKey(for: key))
+        if let encodedKey = Self.legacyEncodedDefaultsKey(for: key) {
+            defaults.removeObject(forKey: encodedKey)
+        }
     }
 
     private func removeLegacyKeys(_ keys: [String], summary: inout CredentialMigrationSummary) {

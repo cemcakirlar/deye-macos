@@ -80,7 +80,7 @@ final class KeychainClientTests: XCTestCase {
 
     private let service = "com.deye.DeyeMacOSTests.credentials"
 
-    func testSaveStoresGenericPasswordWithServiceAccountAndAccessibility() throws {
+    func testSaveStoresGenericPasswordWithServiceAndAccount() throws {
         let backend = FakeBackend()
         let client = SystemKeychainClient(backend: backend)
 
@@ -90,8 +90,8 @@ final class KeychainClientTests: XCTestCase {
         XCTAssertEqual(attributes[kSecClass as String] as? String, kSecClassGenericPassword as String)
         XCTAssertEqual(attributes[kSecAttrService as String] as? String, service)
         XCTAssertEqual(attributes[kSecAttrAccount as String] as? String, "app_secret")
-        XCTAssertEqual(attributes[kSecAttrAccessible as String] as? String,
-                       kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String)
+        XCTAssertNil(attributes[kSecAttrAccessible as String],
+                     "file-based keychain ignores kSecAttrAccessible, so it must not be set")
         XCTAssertEqual(attributes[kSecValueData as String] as? Data, Data("top-secret".utf8))
         XCTAssertEqual(try client.read(service: service, account: "app_secret"), "top-secret")
     }
@@ -145,7 +145,7 @@ final class KeychainClientTests: XCTestCase {
         XCTAssertEqual(backend.addCalls, 2)
     }
 
-    func testSaveDuplicatePropagatesReAddFailure() throws {
+    func testSaveDuplicatePropagatesReAddFailureAndRestoresPreviousValue() throws {
         let backend = FakeBackend()
         let client = SystemKeychainClient(backend: backend)
         try client.save(service: service, account: "password", value: "old")
@@ -155,6 +155,23 @@ final class KeychainClientTests: XCTestCase {
             XCTAssertEqual(error as? KeychainError, .unexpectedStatus(errSecParam))
         }
         XCTAssertEqual(backend.deleteCalls, 1)
+        // initial add, duplicate add, failed re-add, restore add
+        XCTAssertEqual(backend.addCalls, 4)
+        XCTAssertEqual(try client.read(service: service, account: "password"), "old")
+    }
+
+    func testSaveDuplicateDoesNotDeleteWhenBackupReadFails() throws {
+        let backend = FakeBackend()
+        let client = SystemKeychainClient(backend: backend)
+        try client.save(service: service, account: "password", value: "old")
+
+        backend.forcedCopyStatus = errSecAuthFailed
+        XCTAssertThrowsError(try client.save(service: service, account: "password", value: "new")) { error in
+            XCTAssertEqual(error as? KeychainError, .unexpectedStatus(errSecAuthFailed))
+        }
+        XCTAssertEqual(backend.deleteCalls, 0)
+        backend.forcedCopyStatus = nil
+        XCTAssertEqual(try client.read(service: service, account: "password"), "old")
     }
 
     func testReadMissingItemReturnsNil() throws {

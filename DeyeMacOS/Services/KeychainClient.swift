@@ -36,7 +36,8 @@ public protocol KeychainItemBackend: Sendable {
 ///
 /// Uses the default macOS file-based keychain (the data protection keychain requires
 /// restricted keychain-access-groups entitlements that ad-hoc local builds cannot get).
-/// User interaction is disabled before every call so an ACL mismatch returns
+/// The file-based keychain ignores `kSecAttrAccessible*`, so the wrapper does not set
+/// it. User interaction is disabled before every call so an ACL mismatch returns
 /// `errSecAuthFailed` instead of blocking the menu-bar app on a system password prompt.
 public struct SystemKeychainBackend: KeychainItemBackend {
     public init() {}
@@ -73,14 +74,9 @@ public protocol KeychainClient: Sendable {
 /// Maps `CredentialStore` operations onto generic-password Keychain items.
 public struct SystemKeychainClient: KeychainClient {
     private let backend: KeychainItemBackend
-    private let accessibility: String
 
-    public init(
-        backend: KeychainItemBackend = SystemKeychainBackend(),
-        accessibility: String = kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String
-    ) {
+    public init(backend: KeychainItemBackend = SystemKeychainBackend()) {
         self.backend = backend
-        self.accessibility = accessibility
     }
 
     public func read(service: String, account: String) throws -> String? {
@@ -104,28 +100,53 @@ public struct SystemKeychainClient: KeychainClient {
     }
 
     public func save(service: String, account: String, value: String) throws {
-        var attributes = baseQuery(service: service, account: account)
+        let query = baseQuery(service: service, account: account)
+        var attributes = query
         attributes[kSecValueData as String] = Data(value.utf8)
-        attributes[kSecAttrAccessible as String] = accessibility
 
         let addStatus = backend.add(attributes)
         switch addStatus {
         case errSecSuccess:
             return
         case errSecDuplicateItem:
-            // Delete + re-add instead of SecItemUpdate: updating keeps the item's
-            // legacy ACL bound to the old binary, while re-adding binds it to the
-            // current one (so a rebuilt ad-hoc app can read what it just wrote).
-            let deleteStatus = backend.delete(baseQuery(service: service, account: account))
-            guard deleteStatus == errSecSuccess || deleteStatus == errSecItemNotFound else {
-                throw KeychainError.unexpectedStatus(deleteStatus)
-            }
-            let readdStatus = backend.add(attributes)
-            guard readdStatus == errSecSuccess else {
-                throw KeychainError.unexpectedStatus(readdStatus)
-            }
+            try replaceExistingItem(query: query, attributes: attributes)
         default:
             throw KeychainError.unexpectedStatus(addStatus)
+        }
+    }
+
+    /// Delete + re-add instead of `SecItemUpdate`: updating keeps the item's legacy
+    /// ACL bound to the old binary, while re-adding binds it to the current one
+    /// (so a rebuilt ad-hoc app can read what it just wrote). The previous bytes are
+    /// read first so a failed re-add can restore them instead of losing the credential.
+    private func replaceExistingItem(query: [String: Any], attributes: [String: Any]) throws {
+        let existingData = try readData(query: query)
+        let deleteStatus = backend.delete(query)
+        guard deleteStatus == errSecSuccess || deleteStatus == errSecItemNotFound else {
+            throw KeychainError.unexpectedStatus(deleteStatus)
+        }
+        let readdStatus = backend.add(attributes)
+        guard readdStatus == errSecSuccess else {
+            var restoreAttributes = query
+            restoreAttributes[kSecValueData as String] = existingData
+            _ = backend.add(restoreAttributes)
+            throw KeychainError.unexpectedStatus(readdStatus)
+        }
+    }
+
+    private func readData(query: [String: Any]) throws -> Data {
+        var readQuery = query
+        readQuery[kSecReturnData as String] = true
+        readQuery[kSecMatchLimit as String] = kSecMatchLimitOne
+        let (status, result) = backend.copyMatching(readQuery)
+        switch status {
+        case errSecSuccess:
+            guard let data = result as? Data else {
+                throw KeychainError.invalidData
+            }
+            return data
+        default:
+            throw KeychainError.unexpectedStatus(status)
         }
     }
 
