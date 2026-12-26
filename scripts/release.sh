@@ -20,6 +20,7 @@ NO_PUSH=false
 SKIP_BUILD=false
 ALLOW_DIRTY=false
 BUMP_TYPE="patch"
+RELEASE_FILES_WERE_CLEAN=false
 
 print_help() {
     cat <<EOF
@@ -322,6 +323,12 @@ CHANGELOG_FILE="$PROJECT_ROOT/CHANGELOG.md"
 HEADER="# Changelog\n\nAll notable changes to the Deye Solar Monitor for macOS project will be documented in this file.\nThe format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).\n"
 
 if [ "$DRY_RUN" = false ]; then
+    if [ -z "$(git status --porcelain -- "$PBXPROJ_FILE" "$CHANGELOG_FILE")" ]; then
+        RELEASE_FILES_WERE_CLEAN=true
+    fi
+fi
+
+if [ "$DRY_RUN" = false ]; then
     if [ ! -f "$CHANGELOG_FILE" ]; then
         printf "%b\n%b\n" "$HEADER" "$RELEASE_NOTES" > "$CHANGELOG_FILE"
     elif ! grep -q "## \[v${NEW_VERSION}\]" "$CHANGELOG_FILE"; then
@@ -376,7 +383,18 @@ if [ "$DRY_RUN" = false ]; then
     fi
     if ! git commit -m "$COMMIT_MSG"; then
         echo -e "${RED}❌ Git commit failed; aborting release before tag or push. No tag was created.${NC}"
-        echo -e "   Fix the git error above, then re-run the release."
+        if [ "$RELEASE_FILES_WERE_CLEAN" = true ]; then
+            if git restore --staged --worktree -- "$PBXPROJ_FILE" "$CHANGELOG_FILE"; then
+                echo -e "   ↩️  Restored ${PBXPROJ_FILE} and ${CHANGELOG_FILE} to their pre-release state."
+                echo -e "   Fix the git error, then re-run the release."
+            else
+                echo -e "${YELLOW}⚠️  Could not automatically restore ${PBXPROJ_FILE} and ${CHANGELOG_FILE}.${NC}"
+                echo -e "   Restore them manually before re-running: git restore --staged --worktree -- $PBXPROJ_FILE $CHANGELOG_FILE"
+            fi
+        else
+            echo -e "${YELLOW}⚠️  ${PBXPROJ_FILE} or ${CHANGELOG_FILE} already had uncommitted changes before the release, so they were not auto-restored.${NC}"
+            echo -e "   Restore/unstage only the release version bump edits (v${NEW_VERSION}) in those two files before re-running."
+        fi
         exit 1
     fi
     echo -e "   ✅ Commit created: ${BOLD}${COMMIT_MSG}${NC}"

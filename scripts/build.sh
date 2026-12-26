@@ -45,8 +45,6 @@ DERIVED_DATA_DIR="$PROJECT_ROOT/.build/DerivedData"
 APP_PATH="$DERIVED_DATA_DIR/Build/Products/$CONFIG/DeyeMacOS.app"
 BUILD_LOG="${BUILD_LOG:-$PROJECT_ROOT/.build/build-${CONFIG}.log}"
 
-mkdir -p "$(dirname "$BUILD_LOG")"
-
 if [ "$DO_CLEAN" = true ]; then
     echo -e "${YELLOW}🧹 Cleaning build cache...${NC}"
     rm -rf "$DERIVED_DATA_DIR"
@@ -55,6 +53,10 @@ fi
 # Remove the previous app bundle first, so a failed compile can never be
 # mistaken for a fresh build because a stale .app was left behind.
 rm -rf "$APP_PATH"
+
+# Create the log directory after cleaning and stale-app removal, in case
+# BUILD_LOG points inside .build/DerivedData or the removed app bundle.
+mkdir -p "$(dirname "$BUILD_LOG")"
 
 echo -e "${BLUE}${BOLD}🔨 Building DeyeMacOS... [Config: $CONFIG]${NC}"
 START_TIME=$(date +%s)
