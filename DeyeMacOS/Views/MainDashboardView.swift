@@ -188,33 +188,19 @@ public struct MainDashboardView: View {
                     }
 
                     // Top Row: Power Flow Diagram & Battery Gauge
+                    let presentation = appState.powerFlowPresentation
                     HStack(alignment: .top, spacing: 20) {
-                        PowerFlowDiagram(
-                            snapshot: appState.snapshot,
-                            gridImportThreshold: appState.gridImportThresholdW,
-                            gridExportThreshold: appState.gridExportThresholdW,
-                            batteryChargeThreshold: appState.batteryChargeThresholdW,
-                            batteryDischargeThreshold: appState.batteryDischargeThresholdW
-                        )
-                        .frame(maxWidth: .infinity)
+                        PowerFlowDiagram(presentation: presentation)
+                            .frame(maxWidth: .infinity)
 
                         VStack(spacing: 16) {
                             let snapshot = appState.snapshot
-                            let gridImportTh = appState.gridImportThresholdW
-                            let gridExportTh = appState.gridExportThresholdW
-                            let battChargeTh = appState.batteryChargeThresholdW
-                            let battDischargeTh = appState.batteryDischargeThresholdW
-
-                            let effectiveGrid = snapshot?.effectiveGridPower(importThreshold: gridImportTh, exportThreshold: gridExportTh) ?? 0
-                            let effectiveBatt = snapshot?.effectiveBatteryPower(chargeThreshold: battChargeTh, dischargeThreshold: battDischargeTh) ?? 0
-                            let isCharging = snapshot?.isCharging(threshold: battChargeTh) ?? false
-                            let isDischarging = snapshot?.isDischarging(threshold: battDischargeTh) ?? false
 
                             BatterySOCView(
                                 socPercent: snapshot?.batterySocPercent,
-                                powerW: abs(effectiveBatt),
-                                isCharging: isCharging,
-                                isDischarging: isDischarging
+                                powerW: abs(presentation.effectiveBatteryPowerW),
+                                isCharging: presentation.isCharging,
+                                isDischarging: presentation.isDischarging
                             )
 
                             // 2x2 Metric Cards
@@ -236,23 +222,20 @@ public struct MainDashboardView: View {
                                     tintColor: .purple
                                 )
 
-                                let isSelling = effectiveGrid <= -gridExportTh
-                                let isBuying = effectiveGrid >= gridImportTh
-
                                 EnergyCard(
                                     title: "Şebeke",
                                     icon: "bolt.fill",
-                                    valueText: Formatters.power(abs(effectiveGrid)),
-                                    subtitle: isSelling ? "Şebekeye Satış" : (isBuying ? "Şebekeden Alış" : "Dengeli (0 W)"),
-                                    tintColor: isSelling ? .green : (isBuying ? .blue : .secondary)
+                                    valueText: Formatters.power(abs(presentation.effectiveGridPowerW)),
+                                    subtitle: presentation.gridStatusLabel,
+                                    tintColor: presentation.gridTint.color
                                 )
 
                                 EnergyCard(
                                     title: "Batarya Gücü",
-                                    icon: isCharging ? "arrow.down.forward" : (isDischarging ? "arrow.up.forward" : "pause.fill"),
-                                    valueText: Formatters.power(abs(effectiveBatt)),
-                                    subtitle: isCharging ? "Şarj Ediliyor" : (isDischarging ? "Deşarj Oluyor" : "Durağan (0 W)"),
-                                    tintColor: isCharging ? .green : (isDischarging ? .orange : .secondary)
+                                    icon: presentation.batteryStatusIconName,
+                                    valueText: Formatters.power(abs(presentation.effectiveBatteryPowerW)),
+                                    subtitle: presentation.batteryStatusLabel,
+                                    tintColor: presentation.batteryTint.color
                                 )
                             }
                         }

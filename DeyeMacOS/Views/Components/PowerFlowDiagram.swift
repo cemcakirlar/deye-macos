@@ -1,36 +1,19 @@
 import SwiftUI
 
 public struct PowerFlowDiagram: View {
-    public let snapshot: StationSnapshot?
-    public var gridImportThreshold: Double
-    public var gridExportThreshold: Double
-    public var batteryChargeThreshold: Double
-    public var batteryDischargeThreshold: Double
+    public let presentation: PowerFlowPresentation
 
-    public init(
-        snapshot: StationSnapshot?,
-        gridImportThreshold: Double = 150.0,
-        gridExportThreshold: Double = 150.0,
-        batteryChargeThreshold: Double = 200.0,
-        batteryDischargeThreshold: Double = 200.0
-    ) {
-        self.snapshot = snapshot
-        self.gridImportThreshold = gridImportThreshold
-        self.gridExportThreshold = gridExportThreshold
-        self.batteryChargeThreshold = batteryChargeThreshold
-        self.batteryDischargeThreshold = batteryDischargeThreshold
+    public init(presentation: PowerFlowPresentation) {
+        self.presentation = presentation
     }
 
+    private var snapshot: StationSnapshot? { presentation.snapshot }
     private var pvPower: Double { snapshot?.generationPowerW ?? 0 }
     private var homePower: Double { snapshot?.consumptionPowerW ?? 0 }
-    private var effectiveGrid: Double {
-        snapshot?.effectiveGridPower(importThreshold: gridImportThreshold, exportThreshold: gridExportThreshold) ?? 0
-    }
-    private var effectiveBatt: Double {
-        snapshot?.effectiveBatteryPower(chargeThreshold: batteryChargeThreshold, dischargeThreshold: batteryDischargeThreshold) ?? 0
-    }
-    private var isCharging: Bool { snapshot?.isCharging(threshold: batteryChargeThreshold) ?? false }
-    private var isDischarging: Bool { snapshot?.isDischarging(threshold: batteryDischargeThreshold) ?? false }
+    private var effectiveGrid: Double { presentation.effectiveGridPowerW }
+    private var effectiveBatt: Double { presentation.effectiveBatteryPowerW }
+    private var isCharging: Bool { presentation.isCharging }
+    private var isDischarging: Bool { presentation.isDischarging }
     private var soc: Double { snapshot?.batterySocPercent ?? 0 }
 
     public var body: some View {
@@ -50,21 +33,21 @@ public struct PowerFlowDiagram: View {
             // Middle row: Grid <--> Inverter <--> Home
             HStack(spacing: 20) {
                 // Left: Grid
-                let isSelling = effectiveGrid <= -gridExportThreshold
-                let isBuying = effectiveGrid >= gridImportThreshold
+                let isSelling = presentation.isSellingToGrid
+                let isBuying = presentation.isBuyingFromGrid
                 flowNode(
                     title: "Şebeke",
                     value: Formatters.power(abs(effectiveGrid)),
                     icon: "bolt.fill",
-                    color: isSelling ? .green : (isBuying ? .blue : .secondary),
-                    statusText: isSelling ? "Satış" : (isBuying ? "Alış" : "Dengeli (0 W)"),
-                    isActive: isSelling || isBuying
+                    color: presentation.gridTint.color,
+                    statusText: presentation.gridDiagramStatusLabel,
+                    isActive: presentation.isGridFlowActive
                 )
 
                 // Arrow Grid <-> Inverter
                 flowArrow(
                     direction: isSelling ? .left : (isBuying ? .right : .none),
-                    isActive: isSelling || isBuying,
+                    isActive: presentation.isGridFlowActive,
                     color: isSelling ? .green : .blue
                 )
 
@@ -105,19 +88,19 @@ public struct PowerFlowDiagram: View {
 
             // Connection Arrow Inverter <-> Battery
             flowArrow(
-                direction: isCharging ? .down : (isDischarging ? .up : .none),
-                isActive: isCharging || isDischarging,
-                color: isCharging ? .green : .orange
+                direction: presentation.isCharging ? .down : (presentation.isDischarging ? .up : .none),
+                isActive: presentation.isBatteryFlowActive,
+                color: presentation.isCharging ? .green : .orange
             )
 
             // Bottom: Battery
             flowNode(
                 title: "Batarya",
-                value: (isCharging || isDischarging) ? "\(Formatters.power(abs(effectiveBatt))) (\(Formatters.percentage(soc)))" : "Durağan (\(Formatters.percentage(soc)))",
-                icon: isCharging ? "battery.100percent.bolt" : "battery.75percent",
+                value: presentation.isBatteryFlowActive ? "\(Formatters.power(abs(effectiveBatt))) (\(Formatters.percentage(soc)))" : "Durağan (\(Formatters.percentage(soc)))",
+                icon: presentation.batteryDiagramIconName,
                 color: soc > 50 ? .green : (soc > 20 ? .orange : .red),
-                statusText: isCharging ? "Şarj" : (isDischarging ? "Deşarj" : "Beklemede"),
-                isActive: isCharging || isDischarging
+                statusText: presentation.batteryDiagramStatusLabel,
+                isActive: presentation.isBatteryFlowActive
             )
         }
         .padding(20)
@@ -198,5 +181,20 @@ public struct PowerFlowDiagram: View {
         .font(.system(size: 14, weight: .bold))
         .foregroundStyle(isActive ? color : Color.secondary.opacity(0.3))
         .opacity(isActive ? 1.0 : 0.4)
+    }
+}
+
+extension PowerFlowTint {
+    var color: Color {
+        switch self {
+        case .green:
+            return .green
+        case .blue:
+            return .blue
+        case .orange:
+            return .orange
+        case .secondary:
+            return .secondary
+        }
     }
 }

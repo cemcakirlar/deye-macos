@@ -83,6 +83,11 @@ public final class AppState: ObservableObject {
         set { setOpenAtLogin(newValue) }
     }
 
+    /// Single derived power-flow state shared by dashboard, popover, menu bar, settings preview, and diagram.
+    public var powerFlowPresentation: PowerFlowPresentation {
+        PowerFlowPresentation(snapshot: snapshot, config: config)
+    }
+
     // MARK: - Private State
 
     private var refreshTimer: AnyCancellable?
