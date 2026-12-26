@@ -329,8 +329,31 @@ if [ "$DRY_RUN" = false ]; then
     if [ ! -f "$CHANGELOG_FILE" ]; then
         printf "%b\n%b\n" "$HEADER" "$RELEASE_NOTES" > "$CHANGELOG_FILE"
     elif ! grep -q "## \[v${NEW_VERSION}\]" "$CHANGELOG_FILE"; then
-        BODY=$(awk 'NR>4' "$CHANGELOG_FILE" 2>/dev/null || cat "$CHANGELOG_FILE")
-        printf "%b\n%b\n%s\n" "$HEADER" "$RELEASE_NOTES" "$BODY" > "$CHANGELOG_FILE"
+        CHANGELOG_TMP="${CHANGELOG_FILE}.tmp"
+        if awk -v notes="$RELEASE_NOTES_FILE" '
+            function emit_notes(    line) {
+                while ((getline line < notes) > 0) print line
+                close(notes)
+            }
+            !inserted && /^## \[/ {
+                emit_notes()
+                print ""
+                inserted = 1
+            }
+            { print }
+            END {
+                if (!inserted) {
+                    print ""
+                    emit_notes()
+                }
+            }
+        ' "$CHANGELOG_FILE" > "$CHANGELOG_TMP"; then
+            mv "$CHANGELOG_TMP" "$CHANGELOG_FILE"
+        else
+            rm -f "$CHANGELOG_TMP"
+            echo -e "${RED}❌ Failed to update ${CHANGELOG_FILE}; aborting release.${NC}"
+            exit 1
+        fi
     fi
     echo -e "${GREEN}✅ CHANGELOG.md updated.${NC}"
 else
