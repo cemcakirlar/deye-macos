@@ -176,17 +176,36 @@ NEW_BUILD=$((CURRENT_BUILD + 1))
 echo -e "   Current Version : ${BOLD}v${CURRENT_VERSION} (Build ${CURRENT_BUILD})${NC}"
 echo -e "   New Version     : ${GREEN}${BOLD}v${NEW_VERSION} (Build ${NEW_BUILD})${NC}"
 
+TAG_NAME="v${NEW_VERSION}"
+COMMIT_MSG="chore(release): ${TAG_NAME}"
+
+# Refuse to reuse or overwrite an existing release tag. This preflight runs
+# before changelog edits, packaging, commits, tags, or pushes.
+TAG_EXISTS=false
+if git rev-parse -q --verify "refs/tags/${TAG_NAME}" > /dev/null 2>&1; then
+    TAG_EXISTS=true
+fi
+if [ "$TAG_EXISTS" = false ] && git remote get-url origin > /dev/null 2>&1; then
+    # Best-effort remote check; the non-force tag push later still refuses to overwrite.
+    REMOTE_TAG=$(git ls-remote --tags origin "refs/tags/${TAG_NAME}" 2>/dev/null || true)
+    if [ -n "$REMOTE_TAG" ]; then
+        TAG_EXISTS=true
+    fi
+fi
+if [ "$TAG_EXISTS" = true ]; then
+    echo -e "${RED}❌ Release tag ${TAG_NAME} already exists. Refusing to overwrite it.${NC}"
+    echo -e "   Existing release tags are never deleted, moved, or force-pushed."
+    echo -e "   Choose a different version (for example: ./scripts/release.sh minor or ./scripts/release.sh <X.Y.Z>),"
+    echo -e "   or, if the tag is local-only and unpublished, delete it manually after verifying: git tag -d ${TAG_NAME}"
+    exit 1
+fi
+
 # ==============================================================================
 # STEP 3: CONVENTIONAL COMMITS & CHANGELOG GENERATION
 # ==============================================================================
 echo -e "\n${BLUE}${BOLD}[3/7] Parsing Conventional Commits & Generating Changelog...${NC}"
 
 PREV_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
-
-# If re-releasing the current tag, find the tag before it
-if [ "$PREV_TAG" = "v${NEW_VERSION}" ]; then
-    PREV_TAG=$(git describe --tags --abbrev=0 "v${NEW_VERSION}^" 2>/dev/null || echo "")
-fi
 
 LOG_RANGE="HEAD"
 if [ -n "$PREV_TAG" ]; then
@@ -201,6 +220,12 @@ FIXES=()
 PERFS=()
 CHORES=()
 OTHERS=()
+
+if ! COMMITS=$(git log --pretty=format:"%s|%h" "$LOG_RANGE" 2>&1); then
+    echo -e "${RED}❌ Failed to read git history for range ${LOG_RANGE}; aborting release.${NC}"
+    echo "$COMMITS"
+    exit 1
+fi
 
 while IFS='|' read -r subject hash || [ -n "$subject" ]; do
     [ -z "$subject" ] && continue
@@ -225,7 +250,7 @@ while IFS='|' read -r subject hash || [ -n "$subject" ]; do
             OTHERS+=("- ${subject} (\`${hash}\`)")
             ;;
     esac
-done < <(git log --pretty=format:"%s|%h" "$LOG_RANGE" 2>/dev/null || true)
+done <<< "$COMMITS"
 
 TODAY=$(date +%Y-%m-%d)
 RELEASE_NOTES="## [v${NEW_VERSION}] - ${TODAY}\n\n"
@@ -283,11 +308,15 @@ if [ ${#FEATS[@]} -eq 0 ] && [ ${#FIXES[@]} -eq 0 ] && [ ${#PERFS[@]} -eq 0 ] &&
 fi
 
 BUILD_DIR="$PROJECT_ROOT/.build"
-mkdir -p "$BUILD_DIR"
 RELEASE_NOTES_FILE="$BUILD_DIR/release-notes-v${NEW_VERSION}.md"
-printf "%b" "$RELEASE_NOTES" > "$RELEASE_NOTES_FILE"
 
-echo -e "   📄 Release Notes Prepared (${RELEASE_NOTES_FILE})"
+if [ "$DRY_RUN" = false ]; then
+    mkdir -p "$BUILD_DIR"
+    printf "%b" "$RELEASE_NOTES" > "$RELEASE_NOTES_FILE"
+    echo -e "   📄 Release Notes Prepared (${RELEASE_NOTES_FILE})"
+else
+    echo -e "${YELLOW}ℹ️  DRY-RUN: release notes file write skipped (would write ${RELEASE_NOTES_FILE}).${NC}"
+fi
 
 CHANGELOG_FILE="$PROJECT_ROOT/CHANGELOG.md"
 HEADER="# Changelog\n\nAll notable changes to the Deye Solar Monitor for macOS project will be documented in this file.\nThe format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).\n"
@@ -340,22 +369,25 @@ fi
 # ==============================================================================
 echo -e "\n${BLUE}${BOLD}[6/7] Creating Git Commit and Tag...${NC}"
 
-TAG_NAME="v${NEW_VERSION}"
-COMMIT_MSG="chore(release): ${TAG_NAME}"
-
 if [ "$DRY_RUN" = false ]; then
-    git add "$PBXPROJ_FILE" "$CHANGELOG_FILE"
-    git commit -m "$COMMIT_MSG" || true
+    if ! git add "$PBXPROJ_FILE" "$CHANGELOG_FILE"; then
+        echo -e "${RED}❌ Git add failed; aborting release before tag or push.${NC}"
+        exit 1
+    fi
+    if ! git commit -m "$COMMIT_MSG"; then
+        echo -e "${RED}❌ Git commit failed; aborting release before tag or push. No tag was created.${NC}"
+        echo -e "   Fix the git error above, then re-run the release."
+        exit 1
+    fi
     echo -e "   ✅ Commit created: ${BOLD}${COMMIT_MSG}${NC}"
 
-    if git rev-parse "$TAG_NAME" >/dev/null 2>&1; then
-        echo -e "${YELLOW}⚠️  Tag ${TAG_NAME} already exists, overwriting...${NC}"
-        git tag -d "$TAG_NAME" > /dev/null 2>&1 || true
+    if ! git tag -a "$TAG_NAME" -m "Release ${TAG_NAME}"; then
+        echo -e "${RED}❌ Git tag creation failed for ${TAG_NAME}; aborting release before push.${NC}"
+        exit 1
     fi
-    git tag -a "$TAG_NAME" -m "Release ${TAG_NAME}"
     echo -e "${GREEN}✅ Git tag created: ${BOLD}${TAG_NAME}${NC}"
 else
-    echo -e "${YELLOW}ℹ️  DRY-RUN: 'git commit -m \"${COMMIT_MSG}\"' and 'git tag -a ${TAG_NAME}' skipped.${NC}"
+    echo -e "${YELLOW}ℹ️  DRY-RUN (simulated): 'git add ${PBXPROJ_FILE} ${CHANGELOG_FILE}', 'git commit -m \"${COMMIT_MSG}\"', and 'git tag -a ${TAG_NAME} -m \"Release ${TAG_NAME}\"' skipped.${NC}"
 fi
 
 # ==============================================================================
@@ -365,8 +397,15 @@ echo -e "\n${BLUE}${BOLD}[7/7] Git Push and GitHub Release...${NC}"
 
 if [ "$NO_PUSH" = false ] && [ "$DRY_RUN" = false ]; then
     echo -e "${BLUE}📤 Pushing git branch and tags to origin...${NC}"
-    git push origin "$CURRENT_BRANCH"
-    git push origin "$TAG_NAME" --force
+    if ! git push origin "$CURRENT_BRANCH"; then
+        echo -e "${RED}❌ Failed to push branch ${CURRENT_BRANCH}; aborting release before tag push and GitHub Release.${NC}"
+        exit 1
+    fi
+    if ! git push origin "$TAG_NAME"; then
+        echo -e "${RED}❌ Failed to push tag ${TAG_NAME}. The tag was not force-pushed and no GitHub Release was published.${NC}"
+        echo -e "   Inspect the remote tag state, resolve it manually, then push with: git push origin ${TAG_NAME}"
+        exit 1
+    fi
     echo -e "${GREEN}✅ Git push completed.${NC}"
 
     if command -v gh > /dev/null 2>&1; then
@@ -394,19 +433,32 @@ if [ "$NO_PUSH" = false ] && [ "$DRY_RUN" = false ]; then
         fi
 
         echo -e "${GREEN}✅ GitHub Release created successfully!${NC}"
+        # Opening the release page in a browser is best-effort and not part of release success.
         gh release view "$TAG_NAME" --web 2>/dev/null || true
     fi
 else
-    echo -e "${YELLOW}ℹ️  GitHub release skipped due to --no-push or --dry-run.${NC}"
-    echo -e "   To push manually:"
-    echo -e "   git push origin $CURRENT_BRANCH && git push origin $TAG_NAME"
-    if [ -f "$DIST_ZIP" ]; then
+    if [ "$DRY_RUN" = true ]; then
+        echo -e "${YELLOW}ℹ️  DRY-RUN (simulated): 'git push origin ${CURRENT_BRANCH}' and 'git push origin ${TAG_NAME}' skipped.${NC}"
+        echo -e "${YELLOW}ℹ️  DRY-RUN (simulated): GitHub Release publish for ${TAG_NAME} skipped.${NC}"
+        echo -e "   To push manually after a real run:"
+        echo -e "   git push origin $CURRENT_BRANCH && git push origin $TAG_NAME"
         echo -e "   gh release create $TAG_NAME \"$DIST_ZIP\" \"$DIST_SHA\" --title \"Deye Solar Monitor $TAG_NAME\" --notes-file \"$RELEASE_NOTES_FILE\""
+    else
+        echo -e "${YELLOW}ℹ️  GitHub release skipped due to --no-push.${NC}"
+        echo -e "   To push manually:"
+        echo -e "   git push origin $CURRENT_BRANCH && git push origin $TAG_NAME"
+        if [ -f "$DIST_ZIP" ]; then
+            echo -e "   gh release create $TAG_NAME \"$DIST_ZIP\" \"$DIST_SHA\" --title \"Deye Solar Monitor $TAG_NAME\" --notes-file \"$RELEASE_NOTES_FILE\""
+        fi
     fi
 fi
 
 echo -e "\n${CYAN}${BOLD}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-echo -e "${GREEN}${BOLD}🎉 RELEASE CYCLE COMPLETED SUCCESSFULLY: ${TAG_NAME}${NC}"
+if [ "$DRY_RUN" = true ]; then
+    echo -e "${YELLOW}${BOLD}🧪 DRY-RUN COMPLETED (simulated, no changes applied): ${TAG_NAME}${NC}"
+else
+    echo -e "${GREEN}${BOLD}🎉 RELEASE CYCLE COMPLETED SUCCESSFULLY: ${TAG_NAME}${NC}"
+fi
 echo -e "${CYAN}${BOLD}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
 echo -e "   📦 Distribution Archive : ${DIST_ZIP:-'Not built'}"
 echo -e "   🏷️  Git Tag              : ${TAG_NAME}"

@@ -77,7 +77,14 @@ cp -R "$SOURCE_APP" "$STAGED_APP"
 
 # Ad-hoc codesign & quarantine clearance
 echo -e "${BLUE}🔐 Signing and validating permissions...${NC}"
-codesign --force --deep --sign - "$STAGED_APP" > /dev/null 2>&1 || true
+if ! CODESIGN_OUTPUT=$(codesign --force --deep --sign - "$STAGED_APP" 2>&1); then
+    echo -e "${RED}❌ Ad-hoc codesigning failed for $STAGED_APP${NC}"
+    if [ -n "$CODESIGN_OUTPUT" ]; then
+        echo "$CODESIGN_OUTPUT"
+    fi
+    exit 1
+fi
+# Clearing quarantine is best-effort: a locally built app usually has no quarantine attribute.
 xattr -dr com.apple.quarantine "$STAGED_APP" 2>/dev/null || true
 
 # 3. Create .zip archive using macOS ditto tool
