@@ -13,7 +13,14 @@ final class AppConfigTests: XCTestCase {
 
     override func tearDown() {
         defaults.removePersistentDomain(forName: suiteName)
+        defaults.synchronize()
         defaults = nil
+
+        // cfprefsd can keep an empty suite plist after removePersistentDomain; remove the file too.
+        let plistURL = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Preferences/\(suiteName).plist")
+        try? FileManager.default.removeItem(at: plistURL)
+
         suiteName = ""
         super.tearDown()
     }
