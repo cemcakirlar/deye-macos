@@ -23,7 +23,7 @@ public enum DeyeAPIError: LocalizedError {
     }
 }
 
-public actor DeyeAPI {
+public actor DeyeAPI: DeyeAPIClient {
     public static let shared = DeyeAPI()
 
     private var baseURL: URL = DeyeDataCenter.europe.resolvedURL ?? URL(string: "https://eu1-developer.deyecloud.com/v1.0/")!
@@ -53,14 +53,14 @@ public actor DeyeAPI {
         return self.baseURL
     }
 
-    /// Obtains an access token from Deye Cloud API, optionally targeting a specific base URL
+    /// Obtains an access token and its lifetime from Deye Cloud API, optionally targeting a specific base URL
     public func fetchToken(
         appId: String,
         appSecret: String,
         emailOrUsername: String,
         rawPassword: String,
         targetBaseURL: URL? = nil
-    ) async throws -> String {
+    ) async throws -> AccessToken {
         let effectiveBaseURL = targetBaseURL ?? self.baseURL
         guard var components = URLComponents(url: effectiveBaseURL.appendingPathComponent("account/token"), resolvingAgainstBaseURL: true) else {
             throw DeyeAPIError.invalidResponse
@@ -112,7 +112,7 @@ public actor DeyeAPI {
 
             let cleanToken = token.hasPrefix("Bearer ") ? String(token.dropFirst(7)).trimmingCharacters(in: .whitespaces) : token
             self.baseURL = effectiveBaseURL
-            return cleanToken
+            return AccessToken(value: cleanToken, expiresIn: TokenExpiry.parseExpiresIn(tokenResponse.expiresIn))
         } catch let err as DeyeAPIError {
             throw err
         } catch {
