@@ -4,7 +4,9 @@ public enum DeyeAPIError: LocalizedError {
     case invalidCredentials(String)
     case unauthorized
     case serverError(String)
+    case requestError(statusCode: Int, message: String)
     case invalidResponse
+    case decodingError(String)
     case networkError(Error)
 
     public var errorDescription: String? {
@@ -15,8 +17,12 @@ public enum DeyeAPIError: LocalizedError {
             return "Oturum süresi doldu (401 Unauthorized)"
         case .serverError(let msg):
             return "Deye Sunucu Hatası: \(msg)"
+        case .requestError(let statusCode, let message):
+            return "İstek hatası (HTTP \(statusCode)): \(message)"
         case .invalidResponse:
             return "Sunucudan geçersiz veri alındı"
+        case .decodingError(let detail):
+            return "Sunucu yanıtı okunamadı: \(detail)"
         case .networkError(let err):
             return "Ağ hatası: \(err.localizedDescription)"
         }
@@ -24,16 +30,30 @@ public enum DeyeAPIError: LocalizedError {
 }
 
 public actor DeyeAPI: DeyeAPIClient {
-    public static let shared = DeyeAPI()
+    public static let shared = DeyeAPI(configuration: DeyeAPI.makeDefaultConfiguration())
+
+    private enum Endpoint {
+        case token
+        case stationList
+        case stationLatest
+    }
+
+    private static let maxErrorMessageLength = 200
 
     private var baseURL: URL = DeyeDataCenter.europe.resolvedURL ?? URL(string: "https://eu1-developer.deyecloud.com/v1.0/")!
     private let session: URLSession
 
-    private init() {
+    /// Creates an API client backed by a custom configuration, for example a
+    /// `URLSessionConfiguration` with a `URLProtocol` stub in hermetic tests.
+    init(configuration: URLSessionConfiguration) {
+        self.session = URLSession(configuration: configuration)
+    }
+
+    private static func makeDefaultConfiguration() -> URLSessionConfiguration {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 25.0
         config.timeoutIntervalForResource = 30.0
-        self.session = URLSession(configuration: config)
+        return config
     }
 
     /// Sets the active data center for API calls
@@ -96,21 +116,20 @@ public actor DeyeAPI: DeyeAPIClient {
                 throw DeyeAPIError.invalidResponse
             }
 
-            let tokenResponse = try JSONDecoder().decode(TokenResponse.self, from: data)
+            try Self.validate(statusCode: httpResponse.statusCode, data: data, endpoint: .token)
 
-            if httpResponse.statusCode == 401 {
-                throw DeyeAPIError.unauthorized
-            }
+            let tokenResponse = try Self.decode(TokenResponse.self, from: data)
 
-            guard httpResponse.statusCode == 200,
-                  tokenResponse.success == true,
-                  let token = tokenResponse.accessToken,
-                  !token.isEmpty else {
-                let msg = tokenResponse.msg ?? "HTTP \(httpResponse.statusCode)"
+            guard tokenResponse.success == true else {
+                let fallback = "Kimlik bilgileri reddedildi (HTTP \(httpResponse.statusCode))"
+                let msg = Self.sanitizedServerMessage(tokenResponse.msg) ?? fallback
                 throw DeyeAPIError.invalidCredentials(msg)
             }
 
-            let cleanToken = token.hasPrefix("Bearer ") ? String(token.dropFirst(7)).trimmingCharacters(in: .whitespaces) : token
+            guard let cleanToken = Self.cleanAccessToken(tokenResponse.accessToken) else {
+                throw DeyeAPIError.decodingError("yanıtta erişim anahtarı eksik veya geçersiz")
+            }
+
             self.baseURL = effectiveBaseURL
             return AccessToken(value: cleanToken, expiresIn: TokenExpiry.parseExpiresIn(tokenResponse.expiresIn))
         } catch let err as DeyeAPIError {
@@ -138,13 +157,12 @@ public actor DeyeAPI: DeyeAPIClient {
                 throw DeyeAPIError.invalidResponse
             }
 
-            if httpResponse.statusCode == 401 {
-                throw DeyeAPIError.unauthorized
-            }
+            try Self.validate(statusCode: httpResponse.statusCode, data: data, endpoint: .stationList)
 
-            let listResponse = try JSONDecoder().decode(StationListResponse.self, from: data)
+            let listResponse = try Self.decode(StationListResponse.self, from: data)
             if listResponse.success == false {
-                throw DeyeAPIError.serverError(listResponse.msg ?? "İstasyon listesi alınamadı")
+                let msg = Self.sanitizedServerMessage(listResponse.msg) ?? "İstasyon listesi alınamadı"
+                throw DeyeAPIError.serverError(msg)
             }
 
             return listResponse.stationList ?? []
@@ -173,13 +191,12 @@ public actor DeyeAPI: DeyeAPIClient {
                 throw DeyeAPIError.invalidResponse
             }
 
-            if httpResponse.statusCode == 401 {
-                throw DeyeAPIError.unauthorized
-            }
+            try Self.validate(statusCode: httpResponse.statusCode, data: data, endpoint: .stationLatest)
 
-            let latestResponse = try JSONDecoder().decode(StationLatestResponse.self, from: data)
+            let latestResponse = try Self.decode(StationLatestResponse.self, from: data)
             if latestResponse.success == false {
-                throw DeyeAPIError.serverError(latestResponse.msg ?? "Anlık veri alınamadı")
+                let msg = Self.sanitizedServerMessage(latestResponse.msg) ?? "Anlık veri alınamadı"
+                throw DeyeAPIError.serverError(msg)
             }
 
             return latestResponse
@@ -188,6 +205,171 @@ public actor DeyeAPI: DeyeAPIClient {
         } catch {
             throw DeyeAPIError.networkError(error)
         }
+    }
+
+    // MARK: - HTTP status and error mapping
+
+    /// Validates the HTTP status before any response body is decoded. Only 2xx
+    /// responses reach the success-decoding path; 401 always maps to `.unauthorized`
+    /// so `TokenCoordinator` can refresh the token and retry once.
+    private static func validate(statusCode: Int, data: Data, endpoint: Endpoint) throws {
+        if (200..<300).contains(statusCode) {
+            return
+        }
+        if statusCode == 401 {
+            throw DeyeAPIError.unauthorized
+        }
+
+        let serverMessage = errorMessage(from: data)
+
+        if (400..<500).contains(statusCode) {
+            if endpoint == .token, statusCode == 400 || statusCode == 403 {
+                let fallback = "Kimlik bilgileri veya uygulama yetkisi reddedildi (HTTP \(statusCode))"
+                throw DeyeAPIError.invalidCredentials(serverMessage ?? fallback)
+            }
+            throw DeyeAPIError.requestError(
+                statusCode: statusCode,
+                message: serverMessage ?? requestFallbackMessage(for: statusCode)
+            )
+        }
+
+        if (500..<600).contains(statusCode) {
+            let fallback = "Sunucu geçici bir hata döndürdü (HTTP \(statusCode))"
+            throw DeyeAPIError.serverError(serverMessage ?? fallback)
+        }
+
+        throw DeyeAPIError.invalidResponse
+    }
+
+    private static func requestFallbackMessage(for statusCode: Int) -> String {
+        switch statusCode {
+        case 403:
+            return "Bu işlem için yetkiniz yok"
+        case 404:
+            return "İstenen kaynak bulunamadı"
+        case 408:
+            return "İstek zaman aşımına uğradı"
+        case 429:
+            return "Çok fazla istek gönderildi"
+        default:
+            return "Sunucu isteği reddetti"
+        }
+    }
+
+    /// Extracts a user-safe error message: a JSON `msg` or `message` field when
+    /// present, otherwise a short plain-text snippet. HTML and other markup bodies
+    /// are ignored so raw server pages are never shown to the user.
+    private static func errorMessage(from data: Data) -> String? {
+        guard !data.isEmpty else { return nil }
+
+        if let object = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) {
+            guard let dictionary = object as? [String: Any] else { return nil }
+            // A success-shaped body paired with an error status is not an error
+            // message; use the status-based fallback instead of "success".
+            if dictionary["success"] as? Bool == true {
+                return nil
+            }
+            for key in ["msg", "message"] {
+                if let message = sanitizedServerMessage(dictionary[key] as? String) {
+                    return message
+                }
+            }
+            return nil
+        }
+
+        guard let raw = String(data: data, encoding: .utf8),
+              let snippet = sanitizedServerMessage(raw) else {
+            return nil
+        }
+        return snippet
+    }
+
+    /// Applies the same sanitization rules to both HTTP error bodies and
+    /// `success: false` response messages before they reach user-facing errors.
+    private static func sanitizedServerMessage(_ raw: String?) -> String? {
+        guard let raw,
+              let message = sanitizedMessage(raw),
+              !looksLikeMarkup(message) else {
+            return nil
+        }
+        return message
+    }
+
+    private static func cleanAccessToken(_ raw: String?) -> String? {
+        guard var token = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !token.isEmpty else {
+            return nil
+        }
+        if token.lowercased().hasPrefix("bearer ") {
+            token = String(token.dropFirst("Bearer ".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        } else if token.caseInsensitiveCompare("Bearer") == .orderedSame {
+            token = ""
+        }
+        return token.isEmpty ? nil : token
+    }
+
+    private static func sanitizedMessage(_ raw: String) -> String? {
+        let collapsed = raw
+            .components(separatedBy: .controlCharacters)
+            .joined(separator: " ")
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+        guard !collapsed.isEmpty else { return nil }
+        if collapsed.count > maxErrorMessageLength {
+            let end = collapsed.index(collapsed.startIndex, offsetBy: maxErrorMessageLength)
+            return String(collapsed[..<end]).trimmingCharacters(in: .whitespaces) + "…"
+        }
+        return collapsed
+    }
+
+    private static func looksLikeMarkup(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return false }
+        if trimmed.hasPrefix("<") { return true }
+        return trimmed.contains("<!doctype html")
+            || trimmed.contains("<html")
+            || trimmed.contains("<head")
+            || trimmed.contains("<body")
+            || trimmed.contains("<script")
+            || trimmed.contains("</")
+    }
+
+    // MARK: - Decoding
+
+    private static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        do {
+            return try JSONDecoder().decode(type, from: data)
+        } catch let error as DecodingError {
+            throw DeyeAPIError.decodingError(decodingDetail(for: error))
+        } catch {
+            throw DeyeAPIError.decodingError("geçersiz yanıt biçimi")
+        }
+    }
+
+    private static func decodingDetail(for error: DecodingError) -> String {
+        switch error {
+        case .keyNotFound(let key, let context):
+            return "beklenen alan eksik: \(fieldPath(context.codingPath + [key]))"
+        case .typeMismatch(_, let context):
+            return "alan türü beklenenden farklı: \(fieldPath(context.codingPath))"
+        case .valueNotFound(_, let context):
+            return "alan değeri eksik: \(fieldPath(context.codingPath))"
+        case .dataCorrupted(let context):
+            if context.codingPath.isEmpty {
+                return "geçersiz JSON yanıtı"
+            }
+            return "geçersiz alan değeri: \(fieldPath(context.codingPath))"
+        @unknown default:
+            return "geçersiz yanıt biçimi"
+        }
+    }
+
+    private static func fieldPath(_ codingPath: [CodingKey]) -> String {
+        let path = codingPath
+            .map { $0.intValue.map(String.init) ?? $0.stringValue }
+            .filter { !$0.isEmpty }
+            .joined(separator: ".")
+        return path.isEmpty ? "kök" : path
     }
 
     /// Normalizes Deye epoch timestamps which may come as floating point seconds
