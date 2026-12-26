@@ -63,6 +63,8 @@ final class AppStateTests: XCTestCase {
         private var latestResponses: [Result<StationLatestResponse, Error>] = []
 
         private(set) var fetchTokenCallCount = 0
+        private(set) var fetchTokenTargets: [URL?] = []
+        private(set) var dataCenterCalls: [DeyeDataCenter] = []
         private(set) var listTokens: [String] = []
         private(set) var latestTokens: [String] = []
 
@@ -119,7 +121,9 @@ final class AppStateTests: XCTestCase {
             continuation.resume(returning: result)
         }
 
-        func setDataCenter(_ dataCenter: DeyeDataCenter) async {}
+        func setDataCenter(_ dataCenter: DeyeDataCenter) async throws {
+            dataCenterCalls.append(dataCenter)
+        }
 
         func fetchToken(
             appId: String,
@@ -129,6 +133,7 @@ final class AppStateTests: XCTestCase {
             targetBaseURL: URL?
         ) async throws -> AccessToken {
             fetchTokenCallCount += 1
+            fetchTokenTargets.append(targetBaseURL)
             if tokenResponses.isEmpty {
                 return AccessToken(value: "fresh-token-\(fetchTokenCallCount)", expiresIn: 3_600)
             }
@@ -386,5 +391,134 @@ final class AppStateTests: XCTestCase {
         XCTAssertEqual(try sut.store.get(.accessToken), "token-2")
         let fetchCountAfterOldRefresh = await sut.api.fetchTokenCallCount
         XCTAssertEqual(fetchCountAfterOldRefresh, 2)
+    }
+
+    // MARK: - Data center validation and stored-invalid fallback
+
+    @MainActor
+    func testInvalidStoredCustomDataCenterFallsBackToEuropeWithNoticeAndPersistsRepair() {
+        let invalidJSON = "{\"id\":\"custom\",\"name\":\"Eski Sunucu\",\"apiURL\":\"http://old.example.com/v1.0/\",\"isCustom\":true}"
+        configDefaults.set(Data(invalidJSON.utf8), forKey: "deye_selected_datacenter")
+
+        let sut = makeSUT()
+
+        XCTAssertEqual(sut.appState.selectedDataCenter, .europe)
+        XCTAssertEqual(sut.appState.dataCenterFallbackNotice, AppConfig.invalidDataCenterNotice)
+        XCTAssertTrue(sut.appState.dataCenterFallbackNotice?.contains(DeyeDataCenter.europe.name) == true)
+        XCTAssertNil(sut.appState.errorMessage)
+
+        // The repaired fallback is persisted so the notice does not repeat on the next launch.
+        let persisted = AppConfig.loadDetailed(defaults: configDefaults)
+        XCTAssertEqual(persisted.config.selectedDataCenter, .europe)
+        XCTAssertNil(persisted.dataCenterFallbackNotice)
+        XCTAssertFalse(persisted.didRepairStoredDataCenter)
+
+        let relaunched = makeSUT()
+        XCTAssertNil(relaunched.appState.dataCenterFallbackNotice)
+        XCTAssertEqual(relaunched.appState.selectedDataCenter, .europe)
+    }
+
+    @MainActor
+    func testLoginWithCustomDataCenterNormalizesPersistsAndSurvivesLogout() async throws {
+        let sut = makeSUT()
+        sut.appState.credentials = makeCredentials()
+        await sut.api.enqueueToken(.success(AccessToken(value: "token-1", expiresIn: 3_600)))
+        await sut.api.enqueueList(.success([makeStation(id: 42, name: "Roof")]))
+        await sut.api.enqueueLatest(.success(makeAppStateSampleLatest()))
+
+        let expectedURL = URL(string: "https://api.example.com/v1.0/")!
+        let custom = DeyeDataCenter(
+            id: "custom",
+            name: "Özel",
+            apiURL: "HTTPS://API.Example.com/v1.0",
+            isCustom: true
+        )
+
+        await sut.appState.login(dataCenter: custom)
+
+        XCTAssertTrue(sut.appState.isLoggedIn)
+        XCTAssertEqual(sut.appState.selectedDataCenter.apiURL, "https://api.example.com/v1.0/")
+        XCTAssertEqual(sut.appState.selectedDataCenter.resolvedURL, expectedURL)
+        XCTAssertEqual(AppConfig.load(defaults: configDefaults).selectedDataCenter.apiURL, "https://api.example.com/v1.0/")
+        let targetsAfterFirstLogin = await sut.api.fetchTokenTargets
+        XCTAssertEqual(targetsAfterFirstLogin, [expectedURL] as [URL?])
+
+        sut.appState.logout()
+
+        XCTAssertFalse(sut.appState.isLoggedIn)
+        XCTAssertEqual(sut.appState.selectedDataCenter.apiURL, "https://api.example.com/v1.0/")
+        XCTAssertEqual(sut.appState.selectedDataCenter.resolvedURL, expectedURL)
+        XCTAssertEqual(AppConfig.load(defaults: configDefaults).selectedDataCenter.apiURL, "https://api.example.com/v1.0/")
+
+        // Logging in again without an explicit center uses the stored custom center and its resolved URL.
+        sut.appState.credentials = makeCredentials()
+        await sut.api.enqueueToken(.success(AccessToken(value: "token-2", expiresIn: 3_600)))
+        await sut.api.enqueueList(.success([makeStation(id: 42, name: "Roof")]))
+        await sut.api.enqueueLatest(.success(makeAppStateSampleLatest()))
+        await sut.appState.login()
+
+        XCTAssertTrue(sut.appState.isLoggedIn)
+        XCTAssertEqual(sut.appState.selectedDataCenter.apiURL, "https://api.example.com/v1.0/")
+        let targetsAfterSecondLogin = await sut.api.fetchTokenTargets
+        XCTAssertEqual(targetsAfterSecondLogin, [expectedURL, expectedURL] as [URL?])
+    }
+
+    @MainActor
+    func testLoginWithInvalidDataCenterFailsBeforeNetworkAndKeepsSelectedCenter() async {
+        let sut = makeSUT()
+        sut.appState.credentials = makeCredentials()
+        let invalid = DeyeDataCenter(
+            id: "custom",
+            name: "HTTP",
+            apiURL: "http://insecure.example.com/v1.0/",
+            isCustom: true
+        )
+
+        await sut.appState.login(dataCenter: invalid)
+
+        let callCount = await sut.api.fetchTokenCallCount
+        XCTAssertEqual(callCount, 0)
+        XCTAssertFalse(sut.appState.isLoggedIn)
+        XCTAssertEqual(sut.appState.errorMessage, DeyeDataCenterValidationError.unsupportedScheme.localizedDescription)
+        XCTAssertEqual(sut.appState.selectedDataCenter, .europe)
+        XCTAssertEqual(AppConfig.load(defaults: configDefaults).selectedDataCenter, .europe)
+    }
+
+    @MainActor
+    func testSettingInvalidDataCenterRejectsWithoutPersisting() {
+        let sut = makeSUT()
+        let invalid = DeyeDataCenter(
+            id: "custom",
+            name: "Bad path",
+            apiURL: "https://api.example.com/wrong",
+            isCustom: true
+        )
+
+        XCTAssertThrowsError(try sut.appState.setDataCenter(invalid)) { error in
+            XCTAssertEqual(error as? DeyeDataCenterValidationError, .invalidPath)
+        }
+
+        XCTAssertEqual(sut.appState.selectedDataCenter, .europe)
+        XCTAssertEqual(sut.appState.errorMessage, DeyeDataCenterValidationError.invalidPath.localizedDescription)
+        XCTAssertEqual(AppConfig.load(defaults: configDefaults).selectedDataCenter, .europe)
+    }
+
+    @MainActor
+    func testSettingValidCustomDataCenterClearsFallbackNoticeAndNormalizes() throws {
+        configDefaults.set(Data("not-json".utf8), forKey: "deye_selected_datacenter")
+        let sut = makeSUT()
+        XCTAssertNotNil(sut.appState.dataCenterFallbackNotice)
+
+        let custom = DeyeDataCenter(
+            id: "custom",
+            name: "Özel",
+            apiURL: "HTTPS://API.Example.com/v1.0",
+            isCustom: true
+        )
+        try sut.appState.setDataCenter(custom)
+
+        XCTAssertNil(sut.appState.dataCenterFallbackNotice)
+        XCTAssertEqual(sut.appState.selectedDataCenter.apiURL, "https://api.example.com/v1.0/")
+        XCTAssertEqual(AppConfig.load(defaults: configDefaults).selectedDataCenter.apiURL, "https://api.example.com/v1.0/")
     }
 }
