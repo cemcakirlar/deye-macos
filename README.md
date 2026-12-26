@@ -137,6 +137,9 @@ make stop
 # Compile in Debug mode only:
 make build
 
+# Run unit tests (hermetic, no network):
+make test
+
 # Compile in Release (Production) mode only:
 make release
 
