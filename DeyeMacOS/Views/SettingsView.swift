@@ -329,31 +329,24 @@ public struct SettingsView: View {
 
     @ViewBuilder
     private func previewLabel(for mode: MenuBarDisplayMode) -> some View {
+        let presentation = appState.powerFlowPresentation
         let solar = Formatters.compactPower(appState.snapshot?.generationPowerW ?? 2450)
         let soc = Formatters.percentage(appState.snapshot?.batterySocPercent ?? 85)
         let home = Formatters.compactPower(appState.snapshot?.consumptionPowerW ?? 650)
-        let gridImportTh = appState.gridImportThresholdW
-        let gridExportTh = appState.gridExportThresholdW
-        let battChargeTh = appState.batteryChargeThresholdW
+        let grid = Formatters.compactPower(abs(presentation.effectiveGridPowerW))
+        let text = presentation.menuBarLabelText(
+            mode: mode,
+            solar: solar,
+            soc: soc,
+            home: home,
+            grid: grid
+        )
 
-        let effectiveGrid = appState.snapshot?.effectiveGridPower(importThreshold: gridImportTh, exportThreshold: gridExportTh) ?? 0
-        let grid = Formatters.compactPower(abs(effectiveGrid))
-        let isCharging = appState.snapshot?.isCharging(threshold: battChargeTh) ?? false
-        let battEmoji = isCharging ? "⚡️🔋" : "🔋"
-
-        switch mode {
-        case .solarAndBattery:
-            Text("☀️ \(solar)  \(battEmoji) \(soc)")
-        case .solarOnly:
-            Text("☀️ \(solar)")
-        case .fullSummary:
-            let isSelling = effectiveGrid <= -gridExportTh
-            let isBuying = effectiveGrid >= gridImportTh
-            let gridEmoji = isSelling ? "⚡️↗" : (isBuying ? "⚡️↘" : "⚡️")
-            Text("☀️ \(solar)  \(battEmoji) \(soc)  🏠 \(home)  \(gridEmoji) \(grid)")
-        case .iconOnly:
-            Text("☀️")
+        if mode == .iconOnly {
+            Text(text)
                 .font(.system(size: 16))
+        } else {
+            Text(text)
         }
     }
 }
