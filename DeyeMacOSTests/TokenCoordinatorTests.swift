@@ -1,4 +1,5 @@
 import Darwin
+import Security
 import XCTest
 
 private func makeSampleLatest() -> StationLatestResponse {
@@ -23,16 +24,22 @@ final class TokenCoordinatorTests: XCTestCase {
 
     private final class InMemoryKeychainClient: KeychainClient, @unchecked Sendable {
         private(set) var items: [String: String] = [:]
+        var readError: Error?
+        var saveError: Error?
+        var deleteError: Error?
 
         func read(service: String, account: String) throws -> String? {
-            items[key(service: service, account: account)]
+            if let readError { throw readError }
+            return items[key(service: service, account: account)]
         }
 
         func save(service: String, account: String, value: String) throws {
+            if let saveError { throw saveError }
             items[key(service: service, account: account)] = value
         }
 
         func delete(service: String, account: String) throws {
+            if let deleteError { throw deleteError }
             items.removeValue(forKey: key(service: service, account: account))
         }
 
@@ -75,12 +82,17 @@ final class TokenCoordinatorTests: XCTestCase {
         private(set) var listTokens: [String] = []
         private(set) var latestCalls: [(token: String, stationId: Int64)] = []
         private(set) var dataCenterCalls: [DeyeDataCenter] = []
-        private var fetchTokenDelayNanoseconds: UInt64 = 0
+
+        private var holdTokenRequests = false
+        private var heldTokenRequests: [CheckedContinuation<Result<AccessToken, Error>, Never>] = []
+        private var tokenRequestWaiters: [CheckedContinuation<Void, Never>] = []
+        private var latestCallWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
 
         var latestTokenValues: [String] { latestCalls.map(\.token) }
+        var heldTokenRequestCount: Int { heldTokenRequests.count }
 
-        func setFetchTokenDelay(nanoseconds: UInt64) {
-            fetchTokenDelayNanoseconds = nanoseconds
+        func setHoldTokenRequests(_ hold: Bool) {
+            holdTokenRequests = hold
         }
 
         func enqueueToken(_ result: Result<AccessToken, Error>) {
@@ -99,6 +111,29 @@ final class TokenCoordinatorTests: XCTestCase {
             dataCenterCalls.append(dataCenter)
         }
 
+        /// Suspends until a token request is being held by the test gate.
+        func waitForTokenRequest() async {
+            if !heldTokenRequests.isEmpty { return }
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                tokenRequestWaiters.append(continuation)
+            }
+        }
+
+        /// Releases the oldest held token request with the test-provided result.
+        func resumeNextTokenRequest(with result: Result<AccessToken, Error>) {
+            precondition(!heldTokenRequests.isEmpty, "No held token request to resume")
+            let continuation = heldTokenRequests.removeFirst()
+            continuation.resume(returning: result)
+        }
+
+        /// Suspends until at least `count` station/latest calls have been recorded.
+        func waitForLatestCallCount(atLeast count: Int) async {
+            if latestCalls.count >= count { return }
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                latestCallWaiters.append((count, continuation))
+            }
+        }
+
         func fetchToken(
             appId: String,
             appSecret: String,
@@ -114,14 +149,23 @@ final class TokenCoordinatorTests: XCTestCase {
                 rawPassword: rawPassword,
                 targetBaseURL: targetBaseURL
             ))
-            let delay = fetchTokenDelayNanoseconds
-            if delay > 0 {
-                try await Task.sleep(nanoseconds: delay)
+            let result: Result<AccessToken, Error>
+            if holdTokenRequests {
+                holdTokenRequests = false
+                result = await withCheckedContinuation { (continuation: CheckedContinuation<Result<AccessToken, Error>, Never>) in
+                    heldTokenRequests.append(continuation)
+                    let waiters = tokenRequestWaiters
+                    tokenRequestWaiters.removeAll()
+                    for waiter in waiters {
+                        waiter.resume()
+                    }
+                }
+            } else if tokenResponses.isEmpty {
+                result = .success(AccessToken(value: "fresh-token-\(fetchTokenCallCount)", expiresIn: 3_600))
+            } else {
+                result = tokenResponses.removeFirst()
             }
-            guard !tokenResponses.isEmpty else {
-                return AccessToken(value: "fresh-token-\(fetchTokenCallCount)", expiresIn: 3_600)
-            }
-            return try tokenResponses.removeFirst().get()
+            return try result.get()
         }
 
         func listStations(token: String) async throws -> [StationItem] {
@@ -132,8 +176,21 @@ final class TokenCoordinatorTests: XCTestCase {
 
         func fetchStationLatest(token: String, stationId: Int64) async throws -> StationLatestResponse {
             latestCalls.append((token: token, stationId: stationId))
+            resumeLatestCallWaiters()
             guard !latestResponses.isEmpty else { return makeSampleLatest() }
             return try latestResponses.removeFirst().get()
+        }
+
+        private func resumeLatestCallWaiters() {
+            var remaining: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
+            for waiter in latestCallWaiters {
+                if latestCalls.count >= waiter.count {
+                    waiter.continuation.resume()
+                } else {
+                    remaining.append(waiter)
+                }
+            }
+            latestCallWaiters = remaining
         }
     }
 
@@ -431,23 +488,29 @@ final class TokenCoordinatorTests: XCTestCase {
     func testUnauthorizedRequestReusesTokenAlreadyRefreshedByAnotherRequest() async throws {
         let sut = makeSUT()
         let credentials = makeCredentials()
-        try sut.coordinator.adopt(AccessToken(value: "token-1", expiresIn: 3_600))
+        try sut.coordinator.adopt(AccessToken(value: "token-1", expiresIn: 60))
+        await sut.api.enqueueToken(.success(AccessToken(value: "token-2", expiresIn: 3_600)))
 
+        var operationCallCount = 0
         let latest = try await sut.coordinator.performAuthenticated(
             credentials: credentials,
             targetBaseURL: baseURL
         ) { token in
+            operationCallCount += 1
             if token == "token-1" {
-                // Simulate another request having refreshed the cached token first.
-                try sut.coordinator.adopt(AccessToken(value: "token-2", expiresIn: 3_600))
+                // Simulate another request refreshing the cached token while this call is in flight.
+                sut.clock.advance(60)
+                let refreshed = try await sut.coordinator.validToken(credentials: credentials, targetBaseURL: baseURL)
+                XCTAssertEqual(refreshed, "token-2")
                 throw DeyeAPIError.unauthorized
             }
             return try await sut.api.fetchStationLatest(token: token, stationId: 42)
         }
 
         XCTAssertEqual(latest.lastUpdateTime, 1_700_000_000)
+        XCTAssertEqual(operationCallCount, 2)
         let fetchCount = await sut.api.fetchTokenCallCount
-        XCTAssertEqual(fetchCount, 0)
+        XCTAssertEqual(fetchCount, 1)
         let tokens = await sut.api.latestTokenValues
         XCTAssertEqual(tokens, ["token-2"])
     }
@@ -580,7 +643,7 @@ final class TokenCoordinatorTests: XCTestCase {
         XCTAssertNil(defaults.object(forKey: TokenCoordinator.refreshAtDefaultsKey))
     }
 
-    // MARK: - Concurrent refresh coalescing
+    // MARK: - Concurrent refresh coalescing (continuation-gated, no sleeps)
 
     @MainActor
     func testConcurrentTokenRequestsShareSingleRefresh() async throws {
@@ -588,11 +651,14 @@ final class TokenCoordinatorTests: XCTestCase {
         let credentials = makeCredentials()
         try sut.coordinator.adopt(AccessToken(value: "token-1", expiresIn: 60))
         sut.clock.advance(120)
-        await sut.api.setFetchTokenDelay(nanoseconds: 100_000_000)
-        await sut.api.enqueueToken(.success(AccessToken(value: "token-2", expiresIn: 3_600)))
+        await sut.api.setHoldTokenRequests(true)
 
         async let first = sut.coordinator.validToken(credentials: credentials, targetBaseURL: baseURL)
         async let second = sut.coordinator.validToken(credentials: credentials, targetBaseURL: baseURL)
+        await sut.api.waitForTokenRequest()
+        let heldCount = await sut.api.heldTokenRequestCount
+        XCTAssertEqual(heldCount, 1)
+        await sut.api.resumeNextTokenRequest(with: .success(AccessToken(value: "token-2", expiresIn: 3_600)))
         let (firstToken, secondToken) = try await (first, second)
 
         XCTAssertEqual(firstToken, "token-2")
@@ -607,8 +673,7 @@ final class TokenCoordinatorTests: XCTestCase {
         let sut = makeSUT()
         let credentials = makeCredentials()
         try sut.coordinator.adopt(AccessToken(value: "token-1", expiresIn: 3_600))
-        await sut.api.setFetchTokenDelay(nanoseconds: 100_000_000)
-        await sut.api.enqueueToken(.success(AccessToken(value: "token-2", expiresIn: 3_600)))
+        await sut.api.setHoldTokenRequests(true)
         await sut.api.enqueueLatest(.failure(DeyeAPIError.unauthorized))
         await sut.api.enqueueLatest(.failure(DeyeAPIError.unauthorized))
         await sut.api.enqueueLatest(.success(makeSampleLatest()))
@@ -626,6 +691,14 @@ final class TokenCoordinatorTests: XCTestCase {
         ) { token in
             try await sut.api.fetchStationLatest(token: token, stationId: 42)
         }
+
+        // The first 401 enters the held refresh; wait until the second request has also
+        // received its first 401 and joined that same refresh before releasing it.
+        await sut.api.waitForTokenRequest()
+        await sut.api.waitForLatestCallCount(atLeast: 2)
+        let heldCount = await sut.api.heldTokenRequestCount
+        XCTAssertEqual(heldCount, 1)
+        await sut.api.resumeNextTokenRequest(with: .success(AccessToken(value: "token-2", expiresIn: 3_600)))
         let (firstLatest, secondLatest) = try await (first, second)
 
         XCTAssertEqual(firstLatest.lastUpdateTime, 1_700_000_000)
@@ -636,5 +709,192 @@ final class TokenCoordinatorTests: XCTestCase {
         XCTAssertEqual(tokens.filter { $0 == "token-1" }.count, 2)
         XCTAssertEqual(tokens.filter { $0 == "token-2" }.count, 2)
         XCTAssertEqual(try sut.store.get(.accessToken), "token-2")
+    }
+
+    // MARK: - Reset / new login racing an in-flight refresh
+
+    @MainActor
+    func testResetDuringInFlightRefreshDiscardsOldSuccess() async throws {
+        let sut = makeSUT()
+        let credentials = makeCredentials()
+        try sut.coordinator.adopt(AccessToken(value: "token-1", expiresIn: 60))
+        sut.clock.advance(120)
+        await sut.api.setHoldTokenRequests(true)
+
+        async let pendingToken = sut.coordinator.validToken(credentials: credentials, targetBaseURL: baseURL)
+        await sut.api.waitForTokenRequest()
+        sut.coordinator.reset()
+        await sut.api.resumeNextTokenRequest(with: .success(AccessToken(value: "token-2", expiresIn: 3_600)))
+
+        do {
+            _ = try await pendingToken
+            XCTFail("Expected SessionAuthError.sessionChanged")
+        } catch let error as SessionAuthError {
+            XCTAssertEqual(error, .sessionChanged)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        let fetchCount = await sut.api.fetchTokenCallCount
+        XCTAssertEqual(fetchCount, 1)
+        XCTAssertNil(sut.coordinator.currentAccessToken)
+        XCTAssertNil(try sut.store.get(.accessToken))
+        XCTAssertNil(defaults.object(forKey: TokenCoordinator.refreshAtDefaultsKey))
+    }
+
+    @MainActor
+    func testResetDuringInFlightRefreshDiscardsOldFailure() async throws {
+        let sut = makeSUT()
+        let credentials = makeCredentials()
+        try sut.coordinator.adopt(AccessToken(value: "token-1", expiresIn: 60))
+        sut.clock.advance(120)
+        await sut.api.setHoldTokenRequests(true)
+
+        async let pendingToken = sut.coordinator.validToken(credentials: credentials, targetBaseURL: baseURL)
+        await sut.api.waitForTokenRequest()
+        sut.coordinator.reset()
+        await sut.api.resumeNextTokenRequest(with: .failure(DeyeAPIError.unauthorized))
+
+        do {
+            _ = try await pendingToken
+            XCTFail("Expected SessionAuthError.sessionChanged")
+        } catch let error as SessionAuthError {
+            XCTAssertEqual(error, .sessionChanged)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        let fetchCount = await sut.api.fetchTokenCallCount
+        XCTAssertEqual(fetchCount, 1)
+        XCTAssertNil(sut.coordinator.currentAccessToken)
+        XCTAssertNil(try sut.store.get(.accessToken))
+        XCTAssertNil(defaults.object(forKey: TokenCoordinator.refreshAtDefaultsKey))
+    }
+
+    @MainActor
+    func testNewLoginDuringInFlightRefreshIsNotOverwrittenByOldSuccess() async throws {
+        let sut = makeSUT()
+        let credentials = makeCredentials()
+        try sut.coordinator.adopt(AccessToken(value: "token-1", expiresIn: 60))
+        sut.clock.advance(120)
+        await sut.api.setHoldTokenRequests(true)
+
+        async let pendingToken = sut.coordinator.validToken(credentials: credentials, targetBaseURL: baseURL)
+        await sut.api.waitForTokenRequest()
+
+        sut.clock.advance(10)
+        try sut.coordinator.adopt(AccessToken(value: "new-login-token", expiresIn: 7_200))
+        let newDeadline = sut.clock.now.addingTimeInterval(7_200 - 300).timeIntervalSince1970
+        await sut.api.resumeNextTokenRequest(with: .success(AccessToken(value: "old-refresh-token", expiresIn: 3_600)))
+
+        do {
+            _ = try await pendingToken
+            XCTFail("Expected SessionAuthError.sessionChanged")
+        } catch let error as SessionAuthError {
+            XCTAssertEqual(error, .sessionChanged)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        XCTAssertEqual(sut.coordinator.currentAccessToken, "new-login-token")
+        XCTAssertEqual(try sut.store.get(.accessToken), "new-login-token")
+        let persisted = try XCTUnwrap(defaults.object(forKey: TokenCoordinator.refreshAtDefaultsKey) as? NSNumber)
+        XCTAssertEqual(persisted.doubleValue, newDeadline, accuracy: 0.001)
+
+        let nextToken = try await sut.coordinator.validToken(credentials: credentials, targetBaseURL: baseURL)
+        XCTAssertEqual(nextToken, "new-login-token")
+        let fetchCount = await sut.api.fetchTokenCallCount
+        XCTAssertEqual(fetchCount, 1)
+    }
+
+    @MainActor
+    func testNewLoginDuringInFlightRefreshKeepsNewSessionWhenOldRefreshFails() async throws {
+        let sut = makeSUT()
+        let credentials = makeCredentials()
+        try sut.coordinator.adopt(AccessToken(value: "token-1", expiresIn: 60))
+        sut.clock.advance(120)
+        await sut.api.setHoldTokenRequests(true)
+
+        async let pendingToken = sut.coordinator.validToken(credentials: credentials, targetBaseURL: baseURL)
+        await sut.api.waitForTokenRequest()
+
+        sut.clock.advance(10)
+        try sut.coordinator.adopt(AccessToken(value: "new-login-token", expiresIn: 7_200))
+        let newDeadline = sut.clock.now.addingTimeInterval(7_200 - 300).timeIntervalSince1970
+        await sut.api.resumeNextTokenRequest(with: .failure(DeyeAPIError.unauthorized))
+
+        do {
+            _ = try await pendingToken
+            XCTFail("Expected SessionAuthError.sessionChanged")
+        } catch let error as SessionAuthError {
+            XCTAssertEqual(error, .sessionChanged)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        XCTAssertEqual(sut.coordinator.currentAccessToken, "new-login-token")
+        XCTAssertEqual(try sut.store.get(.accessToken), "new-login-token")
+        let persisted = try XCTUnwrap(defaults.object(forKey: TokenCoordinator.refreshAtDefaultsKey) as? NSNumber)
+        XCTAssertEqual(persisted.doubleValue, newDeadline, accuracy: 0.001)
+        let fetchCount = await sut.api.fetchTokenCallCount
+        XCTAssertEqual(fetchCount, 1)
+    }
+
+    // MARK: - Keychain failure paths
+
+    @MainActor
+    func testRefreshFailsAndClearsStaleTokenWhenKeychainCannotStoreRefreshedToken() async throws {
+        let sut = makeSUT()
+        try sut.coordinator.adopt(AccessToken(value: "token-1", expiresIn: 60))
+        sut.clock.advance(120)
+        sut.keychain.saveError = KeychainError.unexpectedStatus(errSecAuthFailed)
+        await sut.api.enqueueToken(.success(AccessToken(value: "token-2", expiresIn: 3_600)))
+
+        do {
+            _ = try await sut.coordinator.validToken(credentials: makeCredentials(), targetBaseURL: baseURL)
+            XCTFail("Expected SessionAuthError")
+        } catch let error as SessionAuthError {
+            guard case .refreshFailed(let reason) = error else {
+                return XCTFail("Expected refreshFailed, got \(error)")
+            }
+            XCTAssertTrue(reason.contains("Keychain"))
+            XCTAssertTrue(error.localizedDescription.contains("tekrar giriş yapın"))
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        let fetchCount = await sut.api.fetchTokenCallCount
+        XCTAssertEqual(fetchCount, 1)
+        XCTAssertNil(sut.coordinator.currentAccessToken)
+        XCTAssertNil(try sut.store.get(.accessToken))
+        XCTAssertNil(defaults.object(forKey: TokenCoordinator.refreshAtDefaultsKey))
+    }
+
+    @MainActor
+    func testResetClearsInMemoryStateEvenWhenKeychainDeleteFails() async throws {
+        let sut = makeSUT()
+        try sut.coordinator.adopt(AccessToken(value: "token-1", expiresIn: 3_600))
+        sut.keychain.deleteError = KeychainError.unexpectedStatus(errSecAuthFailed)
+
+        sut.coordinator.reset()
+
+        XCTAssertNil(sut.coordinator.currentAccessToken)
+        XCTAssertNil(defaults.object(forKey: TokenCoordinator.refreshAtDefaultsKey))
+        XCTAssertEqual(try sut.store.get(.accessToken), "token-1")
+    }
+
+    @MainActor
+    func testAdoptKeychainSaveFailureLeavesPreviousSessionIntact() async throws {
+        let sut = makeSUT()
+        try sut.coordinator.adopt(AccessToken(value: "token-1", expiresIn: 3_600))
+        let originalDeadline = try XCTUnwrap(defaults.object(forKey: TokenCoordinator.refreshAtDefaultsKey) as? NSNumber).doubleValue
+        sut.keychain.saveError = KeychainError.unexpectedStatus(errSecAuthFailed)
+
+        XCTAssertThrowsError(try sut.coordinator.adopt(AccessToken(value: "token-2", expiresIn: 7_200)))
+
+        XCTAssertEqual(sut.coordinator.currentAccessToken, "token-1")
+        XCTAssertEqual(try sut.store.get(.accessToken), "token-1")
+        let persisted = try XCTUnwrap(defaults.object(forKey: TokenCoordinator.refreshAtDefaultsKey) as? NSNumber)
+        XCTAssertEqual(persisted.doubleValue, originalDeadline, accuracy: 0.001)
     }
 }

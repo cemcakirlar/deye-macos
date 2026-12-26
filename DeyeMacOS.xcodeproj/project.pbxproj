@@ -50,6 +50,9 @@
 		FF0000000000000000000104 /* TokenCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF0000000000000000000002 /* TokenCoordinator.swift */; };
 		FF0000000000000000000113 /* TokenExpiryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF0000000000000000000011 /* TokenExpiryTests.swift */; };
 		FF0000000000000000000114 /* TokenCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF0000000000000000000012 /* TokenCoordinatorTests.swift */; };
+		FF0000000000000000000115 /* AppStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF0000000000000000000013 /* AppStateTests.swift */; };
+		FF0000000000000000000105 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 737459D5AB96424387968E85 /* AppState.swift */; };
+		FF0000000000000000000106 /* LaunchIntegration.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1E92D4F8A604C2B9D4E6F71 /* LaunchIntegration.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -90,6 +93,7 @@
 		FF0000000000000000000002 /* TokenCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeyeMacOS/Services/TokenCoordinator.swift; sourceTree = "<group>"; };
 		FF0000000000000000000011 /* TokenExpiryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeyeMacOSTests/TokenExpiryTests.swift; sourceTree = "<group>"; };
 		FF0000000000000000000012 /* TokenCoordinatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeyeMacOSTests/TokenCoordinatorTests.swift; sourceTree = "<group>"; };
+		FF0000000000000000000013 /* AppStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeyeMacOSTests/AppStateTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -213,6 +217,7 @@
 				EE1000000000000000000003 /* KeychainClientTests.swift */,
 				FF0000000000000000000011 /* TokenExpiryTests.swift */,
 				FF0000000000000000000012 /* TokenCoordinatorTests.swift */,
+				FF0000000000000000000013 /* AppStateTests.swift */,
 			);
 			name = DeyeMacOSTests;
 			sourceTree = "<group>";
@@ -353,6 +358,8 @@
 				EE2000000000000000000002 /* KeychainClient.swift in Sources */,
 				FF0000000000000000000103 /* TokenExpiry.swift in Sources */,
 				FF0000000000000000000104 /* TokenCoordinator.swift in Sources */,
+				FF0000000000000000000105 /* AppState.swift in Sources */,
+				FF0000000000000000000106 /* LaunchIntegration.swift in Sources */,
 				AA0000000000000000000301 /* StationSnapshotTests.swift in Sources */,
 				AA0000000000000000000302 /* AppConfigTests.swift in Sources */,
 				AA0000000000000000000303 /* FormattersTests.swift in Sources */,
@@ -362,6 +369,7 @@
 				EE2000000000000000000005 /* KeychainClientTests.swift in Sources */,
 				FF0000000000000000000113 /* TokenExpiryTests.swift in Sources */,
 				FF0000000000000000000114 /* TokenCoordinatorTests.swift in Sources */,
+				FF0000000000000000000115 /* AppStateTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
