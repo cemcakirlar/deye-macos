@@ -43,7 +43,7 @@ Menu-bar-first behavior: the Dock icon is hidden by default (`showInDock = false
 | `make release-dry-run` | Simulate the release cycle without permanent changes. |
 
 - Build output: `.build/DerivedData/Build/Products/<Config>/DeyeMacOS.app`.
-- **Tests:** there is no automated test target yet. Once the test target lands (#4), document and run its test command here.
+- **Tests:** `DeyeMacOSTests` XCTest target covers pure model, config, formatter, and epoch logic. Run `make test` (or `xcodebuild test -project DeyeMacOS.xcodeproj -scheme DeyeMacOS -destination 'platform=macOS'`). Tests are hermetic: no network calls and no `UserDefaults.standard` use.
 - **CI:** no automated checks or CI workflow exist yet. CI is manual-only (see Workflow).
 
 ## Conventions

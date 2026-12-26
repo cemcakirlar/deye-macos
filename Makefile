@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: all run run-fg stop build release package release-patch release-minor release-major release-publish release-dry-run install logs clean help
+.PHONY: all run run-fg stop build test release package release-patch release-minor release-major release-publish release-dry-run install logs clean help
 
 all: help
 
@@ -18,6 +18,10 @@ stop:
 # Compile in Debug mode
 build:
 	@./scripts/build.sh --debug
+
+# Run the hermetic unit test suite
+test:
+	@./scripts/test.sh
 
 # Compile in Release mode
 release:
@@ -68,6 +72,7 @@ help:
 	@echo "  make run-fg          : Run in foreground with live console logs"
 	@echo "  make stop            : Terminate running application instance"
 	@echo "  make build           : Compile Debug configuration only"
+	@echo "  make test            : Run the hermetic unit test suite"
 	@echo "  make release         : Compile Release configuration only"
 	@echo "  make package         : Build Release and package distribution archive (dist/)"
 	@echo "  make release-patch   : DEFAULT release — SemVer patch (e.g. 1.0.3 -> 1.0.4)"
