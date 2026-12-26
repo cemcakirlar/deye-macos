@@ -822,4 +822,369 @@ final class DeyeAPITests: XCTestCase {
         XCTAssertTrue(descriptions[5].contains("Sunucu yanıtı okunamadı"))
         XCTAssertTrue(descriptions[6].contains("Ağ hatası"))
     }
+
+    // MARK: - listStations pagination
+
+    func testListStationsFullFirstPageReachingTotalMakesSingleRequest() async throws {
+        let log = RequestLog()
+        let body = stationListBody(stationItems(Array(1...50)), total: 50)
+        let (api, _) = await makeAPI { request in
+            log.record(request)
+            return .json(200, body)
+        }
+
+        let stations = try await api.listStations(token: "token-1")
+
+        XCTAssertEqual(stations.map(\.resolvedId), Array(1...50).map { Int64($0) })
+        XCTAssertEqual(log.requests.count, 1)
+        let request = try XCTUnwrap(log.requests.first)
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.url?.path, "/v1.0/station/list")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer token-1")
+        let paging = try requestedPaging(request)
+        XCTAssertEqual(paging.page, 1)
+        XCTAssertEqual(paging.size, 50)
+    }
+
+    func testListStationsFetchesAllPagesUntilTotalReached() async throws {
+        let log = RequestLog()
+        let pages: [Int: String] = [
+            1: stationListBody(stationItems(Array(1...50)), total: 130),
+            2: stationListBody(stationItems(Array(51...100)), total: 130),
+            3: stationListBody(stationItems(Array(101...130)), total: 130)
+        ]
+        let (api, _) = await makeAPI { request in
+            log.record(request)
+            let page = self.stationRequestPage(request) ?? -1
+            return .json(200, pages[page] ?? #"{"success":true,"total":130,"stationList":[]}"#)
+        }
+
+        let stations = try await api.listStations(token: "token-1")
+
+        XCTAssertEqual(stations.map(\.resolvedId), Array(1...130).map { Int64($0) })
+        XCTAssertEqual(stations.first?.displayName, "Station 1")
+        XCTAssertEqual(stations.last?.displayName, "Station 130")
+
+        let requests = log.requests
+        XCTAssertEqual(requests.count, 3)
+        let paging = try requests.map { try requestedPaging($0) }
+        XCTAssertEqual(paging.map(\.page), [1, 2, 3])
+        XCTAssertEqual(paging.map(\.size), [50, 50, 50])
+        for request in requests {
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertEqual(request.url?.path, "/v1.0/station/list")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer token-1")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+        }
+    }
+
+    func testListStationsDeduplicatesIdsAcrossPagesPreservingFirstOccurrence() async throws {
+        let log = RequestLog()
+        let pages: [Int: String] = [
+            1: stationListBody(stationItems(Array(1...50)), total: 100),
+            2: stationListBody(stationItems(Array(31...80), namePrefix: "Duplicate"), total: 100)
+        ]
+        let (api, _) = await makeAPI { request in
+            log.record(request)
+            let page = self.stationRequestPage(request) ?? -1
+            return .json(200, pages[page] ?? #"{"success":true,"total":100,"stationList":[]}"#)
+        }
+
+        let stations = try await api.listStations(token: "token-1")
+
+        XCTAssertEqual(stations.map(\.resolvedId), Array(1...80).map { Int64($0) })
+        XCTAssertEqual(log.requests.count, 2)
+        XCTAssertEqual(stations.first(where: { $0.resolvedId == 31 })?.displayName, "Station 31")
+        XCTAssertEqual(stations.first(where: { $0.resolvedId == 80 })?.displayName, "Duplicate 80")
+    }
+
+    func testListStationsDeduplicatesByResolvedIdAndKeepsItemsWithoutResolvedId() async throws {
+        let log = RequestLog()
+        let items = [
+            #"{"stationId":7,"name":"First"}"#,
+            #"{"id":7,"name":"Same resolved id"}"#,
+            #"{"stationId":8,"id":9,"name":"Station id wins"}"#,
+            #"{"id":8,"name":"Duplicate of stationId 8"}"#,
+            #"{"name":"No identifier"}"#,
+            #"{"name":"No identifier"}"#
+        ]
+        let body = stationListBody(items, total: items.count)
+        let (api, _) = await makeAPI { request in
+            log.record(request)
+            return .json(200, body)
+        }
+
+        let stations = try await api.listStations(token: "token-1")
+
+        XCTAssertEqual(log.requests.count, 1)
+        XCTAssertEqual(stations.map(\.resolvedId), [7, 8, nil, nil])
+        XCTAssertEqual(stations.map(\.displayName), ["First", "Station id wins", "No identifier", "No identifier"])
+    }
+
+    func testListStationsTotalLargerThanAvailablePagesStopsOnShortPage() async throws {
+        let log = RequestLog()
+        let pages: [Int: String] = [
+            1: stationListBody(stationItems(Array(1...50)), total: 150),
+            2: stationListBody(stationItems(Array(51...60)), total: 150)
+        ]
+        let (api, _) = await makeAPI { request in
+            log.record(request)
+            let page = self.stationRequestPage(request) ?? -1
+            return .json(200, pages[page] ?? #"{"success":true,"total":150,"stationList":[]}"#)
+        }
+
+        let stations = try await api.listStations(token: "token-1")
+
+        XCTAssertEqual(stations.map(\.resolvedId), Array(1...60).map { Int64($0) })
+        XCTAssertEqual(log.requests.count, 2)
+    }
+
+    func testListStationsTotalLargerThanAvailablePagesStopsOnEmptyPage() async throws {
+        let log = RequestLog()
+        let bodies: [String] = [
+            stationListBody(stationItems(Array(1...50)), total: 200),
+            stationListBody(stationItems(Array(51...100)), total: 200),
+            stationListBody([], total: 200)
+        ]
+        let (api, _) = await makeAPI { request in
+            log.record(request)
+            let page = self.stationRequestPage(request) ?? -1
+            let body = bodies.indices.contains(page - 1) ? bodies[page - 1] : bodies[2]
+            return .json(200, body)
+        }
+
+        let stations = try await api.listStations(token: "token-1")
+
+        XCTAssertEqual(stations.map(\.resolvedId), Array(1...100).map { Int64($0) })
+        XCTAssertEqual(log.requests.count, 3)
+        XCTAssertEqual(try log.requests.map { try requestedPaging($0).page }, [1, 2, 3])
+    }
+
+    func testListStationsShortFirstPageStopsAfterOneRequest() async throws {
+        let log = RequestLog()
+        let body = stationListBody(stationItems(Array(1...20)), total: 120)
+        let (api, _) = await makeAPI { request in
+            log.record(request)
+            return .json(200, body)
+        }
+
+        let stations = try await api.listStations(token: "token-1")
+
+        XCTAssertEqual(stations.map(\.resolvedId), Array(1...20).map { Int64($0) })
+        XCTAssertEqual(log.requests.count, 1)
+    }
+
+    func testListStationsTotalSmallerThanReturnedItemsKeepsAllItemsAndStops() async throws {
+        let log = RequestLog()
+        let body = stationListBody(stationItems(Array(1...50)), total: 10)
+        let (api, _) = await makeAPI { request in
+            log.record(request)
+            return .json(200, body)
+        }
+
+        let stations = try await api.listStations(token: "token-1")
+
+        XCTAssertEqual(stations.map(\.resolvedId), Array(1...50).map { Int64($0) })
+        XCTAssertEqual(log.requests.count, 1)
+    }
+
+    func testListStationsMissingTotalTreatsFullFirstPageAsWholeList() async throws {
+        let log = RequestLog()
+        let body = stationListBody(stationItems(Array(1...50)), total: nil)
+        let (api, _) = await makeAPI { request in
+            log.record(request)
+            return .json(200, body)
+        }
+
+        let stations = try await api.listStations(token: "token-1")
+
+        XCTAssertEqual(stations.map(\.resolvedId), Array(1...50).map { Int64($0) })
+        XCTAssertEqual(log.requests.count, 1)
+    }
+
+    func testListStationsStopsAtPageCapWhenTotalNeverReached() async throws {
+        let log = RequestLog()
+        let (api, _) = await makeAPI { request in
+            log.record(request)
+            let page = self.stationRequestPage(request) ?? 1
+            let start = (page - 1) * 50 + 1
+            let body = self.stationListBody(self.stationItems(Array(start...(start + 49))), total: 100_000)
+            return .json(200, body)
+        }
+
+        let stations = try await api.listStations(token: "token-1")
+
+        XCTAssertEqual(log.requests.count, 20)
+        XCTAssertEqual(stations.count, 1_000)
+        XCTAssertEqual(stations.map(\.resolvedId), Array(1...1000).map { Int64($0) })
+        XCTAssertEqual(try log.requests.last.map { try requestedPaging($0).page }, 20)
+    }
+
+    func testListStationsStopsAtPageCapWhenServerRepeatsSamePage() async throws {
+        let log = RequestLog()
+        let body = stationListBody(stationItems(Array(1...50)), total: 100_000)
+        let (api, _) = await makeAPI { request in
+            log.record(request)
+            return .json(200, body)
+        }
+
+        let stations = try await api.listStations(token: "token-1")
+
+        XCTAssertEqual(log.requests.count, 20)
+        XCTAssertEqual(stations.map(\.resolvedId), Array(1...50).map { Int64($0) })
+    }
+
+    func testListStationsUnauthorizedOnLaterPagePropagatesUnauthorized() async throws {
+        let log = RequestLog()
+        let firstPage = stationListBody(stationItems(Array(1...50)), total: 100)
+        let (api, _) = await makeAPI { request in
+            log.record(request)
+            let page = self.stationRequestPage(request) ?? -1
+            if page == 1 {
+                return .json(200, firstPage)
+            }
+            return .json(401, #"{"success":false,"code":"401","msg":"Token expired"}"#)
+        }
+
+        let error = await captureAPIError {
+            _ = try await api.listStations(token: "token-1")
+        }
+
+        guard let error, case .unauthorized = error else {
+            return XCTFail("Expected unauthorized, got \(String(describing: error))")
+        }
+        XCTAssertEqual(log.requests.count, 2)
+    }
+
+    func testListStationsServerErrorOnLaterPagePropagatesError() async throws {
+        let log = RequestLog()
+        let firstPage = stationListBody(stationItems(Array(1...50)), total: 100)
+        let (api, _) = await makeAPI { request in
+            log.record(request)
+            let page = self.stationRequestPage(request) ?? -1
+            if page == 1 {
+                return .json(200, firstPage)
+            }
+            return .json(503, #"{"success":false,"code":"503","msg":"Sayfa geçici olarak kullanılamıyor"}"#)
+        }
+
+        let error = await captureAPIError {
+            _ = try await api.listStations(token: "token-1")
+        }
+
+        guard let error, case .serverError(let message) = error else {
+            return XCTFail("Expected serverError, got \(String(describing: error))")
+        }
+        XCTAssertEqual(message, "Sayfa geçici olarak kullanılamıyor")
+        XCTAssertEqual(log.requests.count, 2)
+    }
+
+    func testListStationsSuccessFalseOnLaterPagePropagatesServerError() async throws {
+        let log = RequestLog()
+        let firstPage = stationListBody(stationItems(Array(1...50)), total: 100)
+        let (api, _) = await makeAPI { request in
+            log.record(request)
+            let page = self.stationRequestPage(request) ?? -1
+            if page == 1 {
+                return .json(200, firstPage)
+            }
+            return .json(
+                200,
+                #"{"success":false,"code":"500","msg":"İkinci sayfa okunamadı","total":100,"stationList":[]}"#
+            )
+        }
+
+        let error = await captureAPIError {
+            _ = try await api.listStations(token: "token-1")
+        }
+
+        guard let error, case .serverError(let message) = error else {
+            return XCTFail("Expected serverError, got \(String(describing: error))")
+        }
+        XCTAssertEqual(message, "İkinci sayfa okunamadı")
+        XCTAssertEqual(log.requests.count, 2)
+    }
+
+    func testListStationsNetworkFailureOnLaterPagePropagatesNetworkError() async throws {
+        let log = RequestLog()
+        let firstPage = stationListBody(stationItems(Array(1...50)), total: 100)
+        let (api, _) = await makeAPI { request in
+            log.record(request)
+            let page = self.stationRequestPage(request) ?? -1
+            if page == 1 {
+                return .json(200, firstPage)
+            }
+            return .failure(URLError(.networkConnectionLost))
+        }
+
+        let error = await captureAPIError {
+            _ = try await api.listStations(token: "token-1")
+        }
+
+        guard let error, case .networkError(let underlying) = error else {
+            return XCTFail("Expected networkError, got \(String(describing: error))")
+        }
+        XCTAssertEqual((underlying as? URLError)?.code, .networkConnectionLost)
+        XCTAssertEqual(log.requests.count, 2)
+    }
+
+    // MARK: - Pagination test helpers
+
+    private func stationListBody(_ itemsJSON: [String], total: Int?) -> String {
+        let totalField = total.map { #","total":\#($0)"# } ?? ""
+        return #"{"success":true,"code":"1000000","msg":"success"\#(totalField),"stationList":[\#(itemsJSON.joined(separator: ","))]}"#
+    }
+
+    private func stationItemJSON(id: Int, name: String? = nil) -> String {
+        if let name {
+            return #"{"stationId":\#(id),"name":"\#(name)"}"#
+        }
+        return #"{"stationId":\#(id)}"#
+    }
+
+    private func stationItems(_ ids: [Int], namePrefix: String = "Station") -> [String] {
+        ids.map { stationItemJSON(id: $0, name: "\(namePrefix) \($0)") }
+    }
+
+    /// Reads the request body from either `httpBody` or the stream URLSession hands to `URLProtocol`.
+    private func requestBodyData(_ request: URLRequest) -> Data? {
+        if let body = request.httpBody {
+            return body
+        }
+        guard let stream = request.httpBodyStream else {
+            return nil
+        }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        let bufferSize = 4096
+        var buffer = [UInt8](repeating: 0, count: bufferSize)
+        while stream.hasBytesAvailable {
+            let read = stream.read(&buffer, maxLength: bufferSize)
+            if read <= 0 {
+                break
+            }
+            data.append(buffer, count: read)
+        }
+        return data
+    }
+
+    private func stationRequestPage(_ request: URLRequest) -> Int? {
+        guard let data = requestBodyData(request),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let page = object["page"] as? Int else {
+            return nil
+        }
+        return page
+    }
+
+    private func requestedPaging(
+        _ request: URLRequest,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws -> (page: Int, size: Int) {
+        let data = try XCTUnwrap(requestBodyData(request), "Missing station/list request body", file: file, line: line)
+        let paging = try JSONDecoder().decode(StationListRequest.self, from: data)
+        return (paging.page, paging.size)
+    }
 }
