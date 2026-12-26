@@ -1,19 +1,54 @@
+import Darwin
 import XCTest
 
 final class AppConfigTests: XCTestCase {
     private let suiteName = "com.deye.DeyeMacOSTests.AppConfig"
     private var defaults: UserDefaults!
+    private var lockFD: Int32 = -1
 
-    override func setUp() {
-        super.setUp()
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+
+        let lockPath = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Caches/\(suiteName).lock")
+            .path
+        let fd = open(lockPath, O_CREAT | O_RDWR, mode_t(S_IRUSR | S_IWUSR))
+        guard fd >= 0 else {
+            throw NSError(
+                domain: NSPOSIXErrorDomain,
+                code: Int(errno),
+                userInfo: [NSFilePathErrorKey: lockPath]
+            )
+        }
+        guard flock(fd, LOCK_EX) == 0 else {
+            let code = errno
+            close(fd)
+            throw NSError(
+                domain: NSPOSIXErrorDomain,
+                code: Int(code),
+                userInfo: [NSFilePathErrorKey: lockPath]
+            )
+        }
+        lockFD = fd
+
         defaults = UserDefaults(suiteName: suiteName)
         defaults.removePersistentDomain(forName: suiteName)
     }
 
     override func tearDown() {
-        defaults.removePersistentDomain(forName: suiteName)
-        defaults = nil
+        if defaults != nil {
+            defaults.removePersistentDomain(forName: suiteName)
+            defaults = nil
+        }
+        releaseLock()
         super.tearDown()
+    }
+
+    private func releaseLock() {
+        guard lockFD >= 0 else { return }
+        flock(lockFD, LOCK_UN)
+        close(lockFD)
+        lockFD = -1
     }
 
     private func customDataCenter() -> DeyeDataCenter {
