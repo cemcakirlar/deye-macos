@@ -28,6 +28,17 @@
 		7D8287AA6BCF4FF792BB47F1 /* StationPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B6C3AAB13854047B88FAE8F /* StationPickerView.swift */; };
 		D6EE43DC3B124A82BAD2F57D /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3FA0A73ED444EBC91A706EE /* SettingsView.swift */; };
 		1CDECC4FBAB444CFB38A5F5B /* Assets.xcassets in Sources */ = {isa = PBXBuildFile; fileRef = D747589780954B8485DCE4FC /* Assets.xcassets */; };
+		AA0000000000000000000301 /* StationSnapshotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000201 /* StationSnapshotTests.swift */; };
+		AA0000000000000000000302 /* AppConfigTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000202 /* AppConfigTests.swift */; };
+		AA0000000000000000000303 /* FormattersTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000203 /* FormattersTests.swift */; };
+		AA0000000000000000000304 /* DeyeModelsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000204 /* DeyeModelsTests.swift */; };
+		AA0000000000000000000305 /* DeyeAPITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000205 /* DeyeAPITests.swift */; };
+		AA0000000000000000000311 /* StationSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E8AD379022241E0BADFA812 /* StationSnapshot.swift */; };
+		AA0000000000000000000312 /* AppConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8D4FA2C5E304B7F9C2D1E22 /* AppConfig.swift */; };
+		AA0000000000000000000313 /* DeyeModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AE54333037D48B7A41052B6 /* DeyeModels.swift */; };
+		AA0000000000000000000314 /* Formatters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84A7B2874AD04C8D8DDE3335 /* Formatters.swift */; };
+		AA0000000000000000000315 /* DeyeAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 416945E9DED54BF2B31C1E8C /* DeyeAPI.swift */; };
+		AA0000000000000000000316 /* CryptoHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65B49755A8DC4164881994DC /* CryptoHelper.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -55,10 +66,23 @@
 		D747589780954B8485DCE4FC /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "DeyeMacOS/Resources/Assets.xcassets"; sourceTree = "<group>"; };
 		D17C7BC8602847D09332F5A7 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "DeyeMacOS/Resources/Info.plist"; sourceTree = "<group>"; };
 		0D91B1F355A7458C8E6E7CFC /* DeyeMacOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "DeyeMacOS/Resources/DeyeMacOS.entitlements"; sourceTree = "<group>"; };
+		AA0000000000000000000101 /* DeyeMacOSTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DeyeMacOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA0000000000000000000201 /* StationSnapshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeyeMacOSTests/StationSnapshotTests.swift; sourceTree = "<group>"; };
+		AA0000000000000000000202 /* AppConfigTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeyeMacOSTests/AppConfigTests.swift; sourceTree = "<group>"; };
+		AA0000000000000000000203 /* FormattersTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeyeMacOSTests/FormattersTests.swift; sourceTree = "<group>"; };
+		AA0000000000000000000204 /* DeyeModelsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeyeMacOSTests/DeyeModelsTests.swift; sourceTree = "<group>"; };
+		AA0000000000000000000205 /* DeyeAPITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeyeMacOSTests/DeyeAPITests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		8D7382D9BD7540F9A8271831 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA0000000000000000000104 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -75,6 +99,7 @@
 				D43901B48156465F8BF02155 /* Models */,
 				0904323A43C6404AB03B3F93 /* Services */,
 				4CF2D38399174233A3698432 /* Views */,
+				AA0000000000000000000102 /* DeyeMacOSTests */,
 				3EDE87F2B9A7426BB5402D8A /* Resources */,
 				C1743FE6A4EC44A9AFDA39CF /* Products */,
 			);
@@ -84,6 +109,7 @@
 			isa = PBXGroup;
 			children = (
 				7C241E1287D44EADBB7DB3A9 /* DeyeMacOS.app */,
+				AA0000000000000000000101 /* DeyeMacOSTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -154,6 +180,18 @@
 			name = Resources;
 			sourceTree = "<group>";
 		};
+		AA0000000000000000000102 /* DeyeMacOSTests */ = {
+			isa = PBXGroup;
+			children = (
+				AA0000000000000000000201 /* StationSnapshotTests.swift */,
+				AA0000000000000000000202 /* AppConfigTests.swift */,
+				AA0000000000000000000203 /* FormattersTests.swift */,
+				AA0000000000000000000204 /* DeyeModelsTests.swift */,
+				AA0000000000000000000205 /* DeyeAPITests.swift */,
+			);
+			name = DeyeMacOSTests;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -174,6 +212,23 @@
 			productReference = 7C241E1287D44EADBB7DB3A9 /* DeyeMacOS.app */;
 			productType = "com.apple.product-type.application";
 		};
+		AA0000000000000000000100 /* DeyeMacOSTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AA0000000000000000000106 /* Build configuration list for PBXNativeTarget "DeyeMacOSTests" */;
+			buildPhases = (
+				AA0000000000000000000103 /* Sources */,
+				AA0000000000000000000104 /* Frameworks */,
+				AA0000000000000000000105 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = DeyeMacOSTests;
+			productName = DeyeMacOSTests;
+			productReference = AA0000000000000000000101 /* DeyeMacOSTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -184,6 +239,9 @@
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					2E2B0DCDDFDA44A19EB1BB6D = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					AA0000000000000000000100 = {
 						CreatedOnToolsVersion = 16.0;
 					};
 				};
@@ -202,6 +260,7 @@
 			projectRoot = "";
 			targets = (
 				2E2B0DCDDFDA44A19EB1BB6D /* DeyeMacOS */,
+				AA0000000000000000000100 /* DeyeMacOSTests */,
 			);
 		};
 /* End PBXProject section */
@@ -212,6 +271,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				1CDECC4FBAB444CFB38A5F5B /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA0000000000000000000105 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -242,6 +308,24 @@
 				EE58BFC4B59A4443A5E7A4A6 /* LoginView.swift in Sources */,
 				7D8287AA6BCF4FF792BB47F1 /* StationPickerView.swift in Sources */,
 				D6EE43DC3B124A82BAD2F57D /* SettingsView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA0000000000000000000103 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000000000000000000311 /* StationSnapshot.swift in Sources */,
+				AA0000000000000000000312 /* AppConfig.swift in Sources */,
+				AA0000000000000000000313 /* DeyeModels.swift in Sources */,
+				AA0000000000000000000314 /* Formatters.swift in Sources */,
+				AA0000000000000000000315 /* DeyeAPI.swift in Sources */,
+				AA0000000000000000000316 /* CryptoHelper.swift in Sources */,
+				AA0000000000000000000301 /* StationSnapshotTests.swift in Sources */,
+				AA0000000000000000000302 /* AppConfigTests.swift in Sources */,
+				AA0000000000000000000303 /* FormattersTests.swift in Sources */,
+				AA0000000000000000000304 /* DeyeModelsTests.swift in Sources */,
+				AA0000000000000000000305 /* DeyeAPITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -346,6 +430,45 @@
 			};
 			name = Release;
 		};
+		AA0000000000000000000107 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.deye.DeyeMacOSTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		AA0000000000000000000108 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.deye.DeyeMacOSTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -363,6 +486,15 @@
 			buildConfigurations = (
 				1E30C5B306524E189B70F713 /* Debug */,
 				D6A54A30DFA645DDA2B9D19D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AA0000000000000000000106 /* Build configuration list for PBXNativeTarget "DeyeMacOSTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA0000000000000000000107 /* Debug */,
+				AA0000000000000000000108 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

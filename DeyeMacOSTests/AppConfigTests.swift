@@ -1,0 +1,250 @@
+import XCTest
+
+final class AppConfigTests: XCTestCase {
+    private var suiteName = ""
+    private var defaults: UserDefaults!
+
+    override func setUp() {
+        super.setUp()
+        suiteName = "com.deye.DeyeMacOSTests.AppConfig.\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suiteName)
+        defaults.removePersistentDomain(forName: suiteName)
+    }
+
+    override func tearDown() {
+        defaults.removePersistentDomain(forName: suiteName)
+        defaults = nil
+        suiteName = ""
+        super.tearDown()
+    }
+
+    private func customDataCenter() -> DeyeDataCenter {
+        DeyeDataCenter(
+            id: "custom",
+            name: "Custom DC",
+            apiURL: "https://api.example.com/v1.0",
+            isCustom: true
+        )
+    }
+
+    // MARK: - Defaults
+
+    func testDefaultValues() {
+        let config = AppConfig()
+
+        XCTAssertEqual(config.appId, "")
+        XCTAssertEqual(config.emailOrUsername, "")
+        XCTAssertNil(config.selectedStationId)
+        XCTAssertEqual(config.selectedStationName, "")
+        XCTAssertEqual(config.selectedDataCenter, .europe)
+        XCTAssertEqual(config.refreshInterval, 300)
+        XCTAssertEqual(config.menuBarDisplayMode, .solarAndBattery)
+        XCTAssertFalse(config.showMainWindowOnLaunch)
+        XCTAssertFalse(config.showInDock)
+        XCTAssertFalse(config.openAtLogin)
+        XCTAssertEqual(config.gridImportThresholdW, 150.0)
+        XCTAssertEqual(config.gridExportThresholdW, 150.0)
+        XCTAssertEqual(config.batteryChargeThresholdW, 200.0)
+        XCTAssertEqual(config.batteryDischargeThresholdW, 200.0)
+    }
+
+    func testLoadFromEmptyDefaultsReturnsDefaults() {
+        XCTAssertEqual(AppConfig.load(defaults: defaults), AppConfig())
+    }
+
+    // MARK: - Save / load roundtrip
+
+    func testSaveAndLoadRoundtrip() {
+        var config = AppConfig()
+        config.appId = "app-123"
+        config.emailOrUsername = "user@example.com"
+        config.selectedStationId = 9_876_543_210
+        config.selectedStationName = "Çatı GES"
+        config.selectedDataCenter = customDataCenter()
+        config.refreshInterval = 120
+        config.menuBarDisplayMode = .fullSummary
+        config.showMainWindowOnLaunch = true
+        config.showInDock = true
+        config.openAtLogin = true
+        config.gridImportThresholdW = 180
+        config.gridExportThresholdW = 140
+        config.batteryChargeThresholdW = 250
+        config.batteryDischargeThresholdW = 220
+
+        config.save(defaults: defaults)
+
+        XCTAssertEqual(AppConfig.load(defaults: defaults), config)
+    }
+
+    func testSavingNilStationIdRemovesStoredStationId() {
+        var config = AppConfig()
+        config.selectedStationId = 42
+        config.save(defaults: defaults)
+        XCTAssertEqual(AppConfig.load(defaults: defaults).selectedStationId, 42)
+
+        config.selectedStationId = nil
+        config.save(defaults: defaults)
+
+        XCTAssertNil(AppConfig.load(defaults: defaults).selectedStationId)
+        XCTAssertNil(defaults.object(forKey: "deye_station_id"))
+    }
+
+    // MARK: - Legacy threshold migration
+
+    func testLegacyPowerThresholdMigratesGridAndBatteryThresholds() {
+        defaults.set(75.0, forKey: "deye_power_threshold_w")
+        defaults.set(125.0, forKey: "deye_battery_power_threshold_w")
+
+        let config = AppConfig.load(defaults: defaults)
+
+        XCTAssertEqual(config.gridImportThresholdW, 75.0)
+        XCTAssertEqual(config.gridExportThresholdW, 75.0)
+        XCTAssertEqual(config.batteryChargeThresholdW, 125.0)
+        XCTAssertEqual(config.batteryDischargeThresholdW, 125.0)
+    }
+
+    func testGridLegacyPowerThresholdTakesPrecedenceOverOlderLegacyKey() {
+        defaults.set(60.0, forKey: "deye_power_threshold_w")
+        defaults.set(80.0, forKey: "deye_grid_power_threshold_w")
+
+        let config = AppConfig.load(defaults: defaults)
+
+        XCTAssertEqual(config.gridImportThresholdW, 80.0)
+        XCTAssertEqual(config.gridExportThresholdW, 80.0)
+    }
+
+    func testNewGridThresholdsOverrideLegacyValuesIndependently() {
+        defaults.set(60.0, forKey: "deye_power_threshold_w")
+        defaults.set(90.0, forKey: "deye_grid_import_threshold_w")
+        defaults.set(110.0, forKey: "deye_grid_export_threshold_w")
+
+        let config = AppConfig.load(defaults: defaults)
+
+        XCTAssertEqual(config.gridImportThresholdW, 90.0)
+        XCTAssertEqual(config.gridExportThresholdW, 110.0)
+    }
+
+    func testNewBatteryThresholdsOverrideLegacyValuesIndependently() {
+        defaults.set(125.0, forKey: "deye_battery_power_threshold_w")
+        defaults.set(333.0, forKey: "deye_battery_charge_threshold_w")
+
+        let config = AppConfig.load(defaults: defaults)
+
+        XCTAssertEqual(config.batteryChargeThresholdW, 333.0)
+        XCTAssertEqual(config.batteryDischargeThresholdW, 125.0)
+    }
+
+    func testExplicitThresholdKeysLoadWithoutLegacyKeys() {
+        defaults.set(111.0, forKey: "deye_grid_import_threshold_w")
+        defaults.set(222.0, forKey: "deye_grid_export_threshold_w")
+        defaults.set(333.0, forKey: "deye_battery_charge_threshold_w")
+        defaults.set(444.0, forKey: "deye_battery_discharge_threshold_w")
+
+        let config = AppConfig.load(defaults: defaults)
+
+        XCTAssertEqual(config.gridImportThresholdW, 111.0)
+        XCTAssertEqual(config.gridExportThresholdW, 222.0)
+        XCTAssertEqual(config.batteryChargeThresholdW, 333.0)
+        XCTAssertEqual(config.batteryDischargeThresholdW, 444.0)
+    }
+
+    // MARK: - Refresh interval validation
+
+    func testRefreshIntervalBelowMinimumFallsBackToDefault() {
+        for invalid in [0.0, -60.0, 10.0, 29.99] {
+            defaults.set(invalid, forKey: "deye_refresh_interval")
+
+            XCTAssertEqual(AppConfig.load(defaults: defaults).refreshInterval, 300, "interval \(invalid)")
+        }
+    }
+
+    func testRefreshIntervalAtOrAboveMinimumIsLoaded() {
+        defaults.set(30.0, forKey: "deye_refresh_interval")
+        XCTAssertEqual(AppConfig.load(defaults: defaults).refreshInterval, 30.0)
+
+        defaults.set(45.5, forKey: "deye_refresh_interval")
+        XCTAssertEqual(AppConfig.load(defaults: defaults).refreshInterval, 45.5)
+
+        defaults.set(900.0, forKey: "deye_refresh_interval")
+        XCTAssertEqual(AppConfig.load(defaults: defaults).refreshInterval, 900.0)
+    }
+
+    func testInvalidSavedRefreshIntervalFallsBackToDefaultOnLoad() {
+        var config = AppConfig()
+        config.refreshInterval = 10
+        config.save(defaults: defaults)
+
+        XCTAssertEqual(AppConfig.load(defaults: defaults).refreshInterval, 300)
+    }
+
+    func testInvalidMenuBarDisplayModeFallsBackToDefault() {
+        defaults.set("unknown_mode", forKey: "deye_menubar_display_mode")
+
+        XCTAssertEqual(AppConfig.load(defaults: defaults).menuBarDisplayMode, .solarAndBattery)
+    }
+
+    // MARK: - Data center fallback
+
+    func testMissingDataCenterFallsBackToEurope() {
+        XCTAssertEqual(AppConfig.load(defaults: defaults).selectedDataCenter, .europe)
+    }
+
+    func testCorruptDataCenterDataFallsBackToEurope() {
+        defaults.set(Data("not-json".utf8), forKey: "deye_selected_datacenter")
+
+        XCTAssertEqual(AppConfig.load(defaults: defaults).selectedDataCenter, .europe)
+    }
+
+    func testSavedCustomDataCenterRoundtrips() {
+        var config = AppConfig()
+        let custom = customDataCenter()
+        config.selectedDataCenter = custom
+        config.save(defaults: defaults)
+
+        let loaded = AppConfig.load(defaults: defaults)
+
+        XCTAssertEqual(loaded.selectedDataCenter, custom)
+        XCTAssertEqual(loaded.selectedDataCenter.apiURL, "https://api.example.com/v1.0/")
+        XCTAssertTrue(loaded.selectedDataCenter.isCustom)
+    }
+
+    // MARK: - clearAccount
+
+    func testClearAccountClearsAccountFieldsAndKeepsOtherSettings() {
+        var config = AppConfig()
+        config.appId = "app-123"
+        config.emailOrUsername = "user@example.com"
+        config.selectedStationId = 42
+        config.selectedStationName = "Roof"
+        config.selectedDataCenter = customDataCenter()
+        config.refreshInterval = 120
+        config.menuBarDisplayMode = .fullSummary
+        config.gridImportThresholdW = 180
+        config.save(defaults: defaults)
+
+        var loaded = AppConfig.load(defaults: defaults)
+        loaded.clearAccount(defaults: defaults)
+
+        XCTAssertEqual(loaded.appId, "")
+        XCTAssertEqual(loaded.emailOrUsername, "")
+        XCTAssertNil(loaded.selectedStationId)
+        XCTAssertEqual(loaded.selectedStationName, "")
+        XCTAssertEqual(loaded.selectedDataCenter, customDataCenter())
+        XCTAssertEqual(loaded.refreshInterval, 120)
+        XCTAssertEqual(loaded.menuBarDisplayMode, .fullSummary)
+        XCTAssertEqual(loaded.gridImportThresholdW, 180)
+        XCTAssertNil(defaults.object(forKey: "deye_app_id"))
+        XCTAssertNil(defaults.object(forKey: "deye_email_or_username"))
+        XCTAssertNil(defaults.object(forKey: "deye_station_id"))
+        XCTAssertNil(defaults.object(forKey: "deye_station_name"))
+
+        let reloaded = AppConfig.load(defaults: defaults)
+        XCTAssertEqual(reloaded.appId, "")
+        XCTAssertEqual(reloaded.emailOrUsername, "")
+        XCTAssertNil(reloaded.selectedStationId)
+        XCTAssertEqual(reloaded.selectedStationName, "")
+        XCTAssertEqual(reloaded.selectedDataCenter, customDataCenter())
+        XCTAssertEqual(reloaded.refreshInterval, 120)
+        XCTAssertEqual(reloaded.gridImportThresholdW, 180)
+    }
+}
