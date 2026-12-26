@@ -241,6 +241,80 @@ final class AppConfigTests: XCTestCase {
         XCTAssertTrue(loaded.selectedDataCenter.isCustom)
     }
 
+    // MARK: - Stored data center validation
+
+    private func storedDataCenterJSON(apiURL: String, isCustom: Bool = true) -> Data {
+        let json = "{\"id\":\"custom\",\"name\":\"Eski Sunucu\",\"apiURL\":\"\(apiURL)\",\"isCustom\":\(isCustom ? "true" : "false")}"
+        return Data(json.utf8)
+    }
+
+    func testMissingDataCenterReportsNoNoticeOrRepair() {
+        let result = AppConfig.loadDetailed(defaults: defaults)
+
+        XCTAssertEqual(result.config.selectedDataCenter, .europe)
+        XCTAssertNil(result.dataCenterFallbackNotice)
+        XCTAssertFalse(result.didRepairStoredDataCenter)
+    }
+
+    func testInvalidStoredCustomDataCenterFallsBackToEuropeWithNotice() {
+        let invalidURLs = [
+            "http://insecure.example.com/v1.0/",
+            "https://",
+            "https://api.example.com",
+            "https://user:pass@api.example.com/v1.0/",
+            "https://api.example.com/v1.0/?token=abc"
+        ]
+
+        for invalidURL in invalidURLs {
+            defaults.set(storedDataCenterJSON(apiURL: invalidURL), forKey: "deye_selected_datacenter")
+
+            let result = AppConfig.loadDetailed(defaults: defaults)
+
+            XCTAssertEqual(result.config.selectedDataCenter, .europe, "input: \(invalidURL)")
+            XCTAssertEqual(result.dataCenterFallbackNotice, AppConfig.invalidDataCenterNotice, "input: \(invalidURL)")
+            XCTAssertTrue(result.dataCenterFallbackNotice?.contains(DeyeDataCenter.europe.name) == true)
+            XCTAssertTrue(result.didRepairStoredDataCenter, "input: \(invalidURL)")
+            XCTAssertEqual(AppConfig.load(defaults: defaults).selectedDataCenter, .europe)
+        }
+    }
+
+    func testCorruptStoredDataCenterReportsFallbackNotice() {
+        defaults.set(Data("not-json".utf8), forKey: "deye_selected_datacenter")
+
+        let result = AppConfig.loadDetailed(defaults: defaults)
+
+        XCTAssertEqual(result.config.selectedDataCenter, .europe)
+        XCTAssertEqual(result.dataCenterFallbackNotice, AppConfig.invalidDataCenterNotice)
+        XCTAssertTrue(result.didRepairStoredDataCenter)
+    }
+
+    func testValidStoredCustomDataCenterReportsNoNoticeOrRepair() {
+        var config = AppConfig()
+        config.selectedDataCenter = customDataCenter()
+        config.save(defaults: defaults)
+
+        let result = AppConfig.loadDetailed(defaults: defaults)
+
+        XCTAssertEqual(result.config.selectedDataCenter, customDataCenter())
+        XCTAssertNil(result.dataCenterFallbackNotice)
+        XCTAssertFalse(result.didRepairStoredDataCenter)
+    }
+
+    func testStoredCustomDataCenterWithUnnormalizedURLIsNormalizedOnLoad() {
+        defaults.set(
+            storedDataCenterJSON(apiURL: "HTTPS://API.Example.com/v1.0"),
+            forKey: "deye_selected_datacenter"
+        )
+
+        let result = AppConfig.loadDetailed(defaults: defaults)
+
+        XCTAssertEqual(result.config.selectedDataCenter.apiURL, "https://api.example.com/v1.0/")
+        XCTAssertEqual(result.config.selectedDataCenter.id, "custom")
+        XCTAssertTrue(result.config.selectedDataCenter.isCustom)
+        XCTAssertNil(result.dataCenterFallbackNotice)
+        XCTAssertTrue(result.didRepairStoredDataCenter)
+    }
+
     // MARK: - clearAccount
 
     func testClearAccountClearsAccountFieldsAndKeepsOtherSettings() {

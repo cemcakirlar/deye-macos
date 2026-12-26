@@ -210,6 +210,17 @@ public struct SettingsView: View {
                 // Account Tab
                 Form {
                     Section("Deye Cloud Hesabı") {
+                        if let notice = appState.dataCenterFallbackNotice {
+                            HStack(alignment: .top, spacing: 8) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(.orange)
+                                Text(notice)
+                                    .font(.caption)
+                                    .foregroundStyle(.primary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(.vertical, 2)
+                        }
                         LabeledContent("Veri Merkezi:", value: appState.selectedDataCenter.name)
                         LabeledContent("API Endpoint:", value: appState.selectedDataCenter.apiURL)
                         LabeledContent("E-posta / Kullanıcı:", value: appState.credentials.emailOrUsername.isEmpty ? "Girilmedi" : appState.credentials.emailOrUsername)

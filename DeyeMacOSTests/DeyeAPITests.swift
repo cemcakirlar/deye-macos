@@ -1274,4 +1274,54 @@ final class DeyeAPITests: XCTestCase {
         let paging = try JSONDecoder().decode(StationListRequest.self, from: data)
         return (paging.page, paging.size)
     }
+
+    // MARK: - Data center validation
+
+    func testSetDataCenterAcceptsValidCustomEndpointAndNormalizesBaseURL() async throws {
+        let api = DeyeAPI(configuration: .ephemeral)
+        let initial = await api.currentBaseURL()
+        XCTAssertEqual(initial, URL(string: "https://eu1-developer.deyecloud.com/v1.0/"))
+
+        let custom = DeyeDataCenter(
+            id: "custom",
+            name: "Özel",
+            apiURL: "HTTPS://API.Example.com/v1.0",
+            isCustom: true
+        )
+        try await api.setDataCenter(custom)
+
+        let current = await api.currentBaseURL()
+        XCTAssertEqual(current, URL(string: "https://api.example.com/v1.0/"))
+    }
+
+    func testSetDataCenterRejectsInvalidEndpointAndKeepsPreviousBaseURL() async throws {
+        let api = DeyeAPI(configuration: .ephemeral)
+        let valid = DeyeDataCenter(
+            id: "custom",
+            name: "Özel",
+            apiURL: "https://api.example.com/v1.0/",
+            isCustom: true
+        )
+        try await api.setDataCenter(valid)
+        let validURL = URL(string: "https://api.example.com/v1.0/")!
+        let before = await api.currentBaseURL()
+        XCTAssertEqual(before, validURL)
+
+        let invalidCases: [(DeyeDataCenter, DeyeDataCenterValidationError)] = [
+            (DeyeDataCenter(id: "custom", name: "HTTP", apiURL: "http://api.example.com/v1.0/", isCustom: true), .unsupportedScheme),
+            (DeyeDataCenter(id: "custom", name: "No path", apiURL: "https://api.example.com", isCustom: true), .invalidPath),
+            (DeyeDataCenter(id: "custom", name: "Placeholder", apiURL: "https://", isCustom: true), .missingHost)
+        ]
+
+        for (center, expectedError) in invalidCases {
+            do {
+                try await api.setDataCenter(center)
+                XCTFail("Expected \(expectedError) for \(center.apiURL)")
+            } catch {
+                XCTAssertEqual(error as? DeyeDataCenterValidationError, expectedError)
+            }
+            let current = await api.currentBaseURL()
+            XCTAssertEqual(current, validURL)
+        }
+    }
 }

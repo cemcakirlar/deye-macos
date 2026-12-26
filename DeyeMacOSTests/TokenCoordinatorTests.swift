@@ -107,7 +107,7 @@ final class TokenCoordinatorTests: XCTestCase {
             latestResponses.append(result)
         }
 
-        func setDataCenter(_ dataCenter: DeyeDataCenter) async {
+        func setDataCenter(_ dataCenter: DeyeDataCenter) async throws {
             dataCenterCalls.append(dataCenter)
         }
 

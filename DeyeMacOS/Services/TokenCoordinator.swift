@@ -2,7 +2,7 @@ import Foundation
 
 /// Network surface of `DeyeAPI` used by `TokenCoordinator`, injectable for hermetic tests.
 public protocol DeyeAPIClient: Sendable {
-    func setDataCenter(_ dataCenter: DeyeDataCenter) async
+    func setDataCenter(_ dataCenter: DeyeDataCenter) async throws
     func fetchToken(
         appId: String,
         appSecret: String,

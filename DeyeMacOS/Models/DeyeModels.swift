@@ -142,6 +142,171 @@ public enum MenuBarDisplayMode: String, CaseIterable, Identifiable, Codable, Sen
     }
 }
 
+// MARK: - Data Center URL Validation
+
+/// Reasons a data-center endpoint is rejected before it is saved or used.
+public enum DeyeDataCenterValidationError: LocalizedError, Equatable, Sendable {
+    case empty
+    case unsupportedScheme
+    case malformedURL
+    case credentialsNotAllowed
+    case missingHost
+    case invalidPort
+    case queryOrFragmentNotAllowed
+    case invalidPath
+
+    public var errorDescription: String? {
+        switch self {
+        case .empty:
+            return "Veri merkezi adresi boş olamaz."
+        case .unsupportedScheme:
+            return "Yalnızca HTTPS kullanılabilir. Adres https:// ile başlamalıdır."
+        case .malformedURL:
+            return "Sunucu adresi geçersiz. Örnek: https://sunucu.deyecloud.com/v1.0/"
+        case .credentialsNotAllowed:
+            return "Sunucu adresi kullanıcı adı veya parola içeremez."
+        case .missingHost:
+            return "Sunucu adı (host) eksik. Örnek: https://sunucu.deyecloud.com/v1.0/"
+        case .invalidPort:
+            return "Sunucu portu 1 ile 65535 arasında olmalıdır."
+        case .queryOrFragmentNotAllowed:
+            return "Sunucu adresi sorgu (?...) veya parça (#...) içeremez."
+        case .invalidPath:
+            return "Sunucu adresi /v1.0/ yoluyla bitmelidir. Örnek: https://sunucu.deyecloud.com/v1.0/"
+        }
+    }
+}
+
+/// Validates Deye OpenAPI base URLs (`https://<host>/v1.0/`).
+public enum DeyeDataCenterURLValidator {
+    /// Required API root path for Deye OpenAPI v1.0.
+    public static let apiPath = "/v1.0/"
+
+    /// Validates a raw user-supplied endpoint and returns the normalized URL.
+    ///
+    /// Rules: surrounding whitespace is trimmed; the scheme must be HTTPS
+    /// (case-insensitive); the host must be non-empty; embedded credentials,
+    /// query strings, fragments, and out-of-range ports are rejected; the path
+    /// must be `/v1.0` or `/v1.0/`. The returned URL uses the lowercase `https`
+    /// scheme, a lowercase host, and the `/v1.0/` path.
+    public static func validate(_ raw: String) -> Result<URL, DeyeDataCenterValidationError> {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return .failure(.empty)
+        }
+        guard var components = URLComponents(string: trimmed) else {
+            return .failure(.malformedURL)
+        }
+        guard components.scheme?.lowercased() == "https" else {
+            return .failure(.unsupportedScheme)
+        }
+        guard components.user == nil, components.password == nil else {
+            return .failure(.credentialsNotAllowed)
+        }
+        guard let host = components.host, !host.isEmpty else {
+            return .failure(.missingHost)
+        }
+        guard host.rangeOfCharacter(from: .controlCharacters) == nil,
+              host.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
+            return .failure(.malformedURL)
+        }
+        // Inspect the raw authority: `components.port` is nil both when no port is
+        // given and when the port number overflows `Int`, so relying on it alone
+        // would let values like `:999999999999999999999` through.
+        if let explicitPort = explicitPortText(in: trimmed) {
+            guard let port = Int(explicitPort),
+                  (1...65535).contains(port),
+                  components.port == port else {
+                return .failure(.invalidPort)
+            }
+            components.port = port
+        } else if components.port != nil {
+            return .failure(.invalidPort)
+        }
+        guard components.query == nil, components.fragment == nil else {
+            return .failure(.queryOrFragmentNotAllowed)
+        }
+        guard components.path == "/v1.0" || components.path == apiPath else {
+            return .failure(.invalidPath)
+        }
+
+        components.scheme = "https"
+        components.host = host.lowercased()
+        components.path = apiPath
+        components.user = nil
+        components.password = nil
+        components.query = nil
+        components.fragment = nil
+
+        guard let url = components.url else {
+            return .failure(.malformedURL)
+        }
+        return .success(url)
+    }
+
+    /// Extracts the explicit port text from the raw authority, if one is present.
+    ///
+    /// Stops at the path, query, or fragment delimiter and skips any userinfo
+    /// (`@`) and IPv6 bracket literal so colons inside them are not mistaken
+    /// for a port separator.
+    private static func explicitPortText(in rawURL: String) -> String? {
+        guard let schemeSeparator = rawURL.range(of: "://") else { return nil }
+        let afterScheme = rawURL[schemeSeparator.upperBound...]
+        let authorityEnd = afterScheme.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" }) ?? afterScheme.endIndex
+        var authority = afterScheme[..<authorityEnd]
+
+        if let at = authority.lastIndex(of: "@") {
+            authority = authority[authority.index(after: at)...]
+        }
+        if authority.hasPrefix("[") {
+            guard let closingBracket = authority.firstIndex(of: "]") else { return nil }
+            let remainder = authority[authority.index(after: closingBracket)...]
+            guard remainder.hasPrefix(":") else { return nil }
+            return String(remainder.dropFirst())
+        }
+        guard let colon = authority.lastIndex(of: ":") else { return nil }
+        return String(authority[authority.index(after: colon)...])
+    }
+}
+
+extension DeyeDataCenter {
+    /// Validation result for this endpoint.
+    public var validationResult: Result<URL, DeyeDataCenterValidationError> {
+        DeyeDataCenterURLValidator.validate(apiURL)
+    }
+
+    /// Validation failure for this endpoint, if any.
+    public var validationError: DeyeDataCenterValidationError? {
+        if case .failure(let error) = validationResult {
+            return error
+        }
+        return nil
+    }
+
+    /// Resolved, normalized URL, or nil when the endpoint fails validation.
+    public var resolvedURL: URL? {
+        try? validationResult.get()
+    }
+
+    /// Copy with a validated, normalized `apiURL`, or nil when the endpoint is invalid.
+    public func normalized() -> DeyeDataCenter? {
+        guard case .success(let url) = validationResult else { return nil }
+        return DeyeDataCenter(id: id, name: name, apiURL: url.absoluteString, isCustom: isCustom)
+    }
+
+    /// Builds a validated custom data center from raw user input.
+    public static func makeCustom(from raw: String) -> Result<DeyeDataCenter, DeyeDataCenterValidationError> {
+        DeyeDataCenterURLValidator.validate(raw).map { url in
+            DeyeDataCenter(
+                id: "custom",
+                name: "Özel (\(url.absoluteString))",
+                apiURL: url.absoluteString,
+                isCustom: true
+            )
+        }
+    }
+}
+
 // MARK: - Data Centers
 
 public struct DeyeDataCenter: Identifiable, Hashable, Codable, Sendable {
@@ -155,11 +320,6 @@ public struct DeyeDataCenter: Identifiable, Hashable, Codable, Sendable {
         self.name = name
         self.apiURL = apiURL.hasSuffix("/") ? apiURL : apiURL + "/"
         self.isCustom = isCustom
-    }
-
-    /// Resolved URL object
-    public var resolvedURL: URL? {
-        URL(string: apiURL)
     }
 
     /// Official known Deye Cloud data centers

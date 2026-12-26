@@ -15,6 +15,9 @@ public final class AppState: ObservableObject {
     @Published public var errorMessage: String? = nil
     @Published public var loginItemErrorMessage: String? = nil
     @Published public var needsStationSelection: Bool = false
+    /// Set when a stored data-center address was invalid and replaced by the default.
+    /// Cleared once a valid data center is applied.
+    @Published public var dataCenterFallbackNotice: String? = nil
     @Published public var config: AppConfig
 
     public var selectedStationId: Int64? {
@@ -65,7 +68,13 @@ public final class AppState: ObservableObject {
 
     public var selectedDataCenter: DeyeDataCenter {
         get { config.selectedDataCenter }
-        set { setDataCenter(newValue) }
+        set {
+            do {
+                try setDataCenter(newValue)
+            } catch {
+                // `setDataCenter` already recorded the validation message.
+            }
+        }
     }
 
     public var showMainWindowOnLaunch: Bool {
@@ -127,7 +136,13 @@ public final class AppState: ObservableObject {
             defaults: userDefaults,
             now: now
         )
-        config = AppConfig.load(defaults: configDefaults)
+        let loadedConfig = AppConfig.loadDetailed(defaults: configDefaults)
+        config = loadedConfig.config
+        dataCenterFallbackNotice = loadedConfig.dataCenterFallbackNotice
+        // Persist the normalized/fallback data center once so the notice does not repeat every launch.
+        if loadedConfig.didRepairStoredDataCenter {
+            config.save(defaults: configDefaults)
+        }
         syncOpenAtLoginFromSystem()
         loadStoredConfiguration()
         setupTimer()
@@ -188,8 +203,12 @@ public final class AppState: ObservableObject {
 
         let center = config.selectedDataCenter
         let api = self.api
-        Task {
-            await api.setDataCenter(center)
+        Task { [weak self] in
+            do {
+                try await api.setDataCenter(center)
+            } catch {
+                self?.errorMessage = error.localizedDescription
+            }
         }
 
         self.isLoggedIn = credentials.isValid
@@ -236,12 +255,24 @@ public final class AppState: ObservableObject {
         config.save(defaults: configDefaults)
     }
 
-    public func setDataCenter(_ dataCenter: DeyeDataCenter) {
-        config.selectedDataCenter = dataCenter
+    /// Validates and applies a data center, saves it to config, and pushes it to the API client.
+    /// Throws a `DeyeDataCenterValidationError` without changing stored state when the URL is invalid.
+    public func setDataCenter(_ dataCenter: DeyeDataCenter) throws {
+        guard let normalized = dataCenter.normalized() else {
+            let error = dataCenter.validationError ?? .malformedURL
+            errorMessage = error.localizedDescription
+            throw error
+        }
+        config.selectedDataCenter = normalized
         config.save(defaults: configDefaults)
+        dataCenterFallbackNotice = nil
         let api = self.api
-        Task {
-            await api.setDataCenter(dataCenter)
+        Task { [weak self] in
+            do {
+                try await api.setDataCenter(normalized)
+            } catch {
+                self?.errorMessage = error.localizedDescription
+            }
         }
     }
 
@@ -300,6 +331,11 @@ public final class AppState: ObservableObject {
         }
 
         let targetCenter = dataCenter ?? self.selectedDataCenter
+        guard let normalizedCenter = targetCenter.normalized() else {
+            let validationError = targetCenter.validationError ?? .malformedURL
+            self.errorMessage = validationError.localizedDescription
+            return
+        }
         let loginGeneration = sessionGeneration
 
         self.isLoading = true
@@ -311,7 +347,7 @@ public final class AppState: ObservableObject {
                 appSecret: credentials.appSecret,
                 emailOrUsername: credentials.emailOrUsername,
                 rawPassword: credentials.password,
-                targetBaseURL: targetCenter.resolvedURL
+                targetBaseURL: normalizedCenter.resolvedURL
             )
             guard sessionGeneration == loginGeneration, !Task.isCancelled else {
                 if sessionGeneration == loginGeneration {
@@ -319,7 +355,13 @@ public final class AppState: ObservableObject {
                 }
                 return
             }
-            self.setDataCenter(targetCenter)
+            do {
+                try self.setDataCenter(normalizedCenter)
+            } catch {
+                self.errorMessage = error.localizedDescription
+                self.isLoading = false
+                return
+            }
             do {
                 try tokenCoordinator.adopt(token)
                 try saveCredentials(credentials)
@@ -423,7 +465,11 @@ public final class AppState: ObservableObject {
         }
 
         let credentials = self.credentials
-        let targetBaseURL = selectedDataCenter.resolvedURL
+        guard let targetBaseURL = selectedDataCenter.resolvedURL else {
+            let validationError = selectedDataCenter.validationError ?? .malformedURL
+            self.errorMessage = validationError.localizedDescription
+            return
+        }
         let api = self.api
 
         do {
