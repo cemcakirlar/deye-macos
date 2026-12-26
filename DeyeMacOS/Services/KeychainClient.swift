@@ -5,6 +5,7 @@ import Security
 public enum KeychainError: Error, Equatable, LocalizedError, Sendable {
     case unexpectedStatus(OSStatus)
     case invalidData
+    case restoreFailed(writeStatus: OSStatus, restoreStatus: OSStatus)
 
     public var errorDescription: String? {
         switch self {
@@ -13,6 +14,10 @@ public enum KeychainError: Error, Equatable, LocalizedError, Sendable {
             return "Keychain hatası (\(status)): \(detail)"
         case .invalidData:
             return "Keychain verisi okunamadı."
+        case .restoreFailed(let writeStatus, let restoreStatus):
+            let writeDetail = SecCopyErrorMessageString(writeStatus, nil) as String? ?? "unknown error"
+            let restoreDetail = SecCopyErrorMessageString(restoreStatus, nil) as String? ?? "unknown error"
+            return "Keychain kaydı güncellenemedi (\(writeStatus): \(writeDetail)); önceki değer geri yüklenemedi (\(restoreStatus): \(restoreDetail))."
         }
     }
 
@@ -118,19 +123,34 @@ public struct SystemKeychainClient: KeychainClient {
     /// Delete + re-add instead of `SecItemUpdate`: updating keeps the item's legacy
     /// ACL bound to the old binary, while re-adding binds it to the current one
     /// (so a rebuilt ad-hoc app can read what it just wrote). The previous bytes are
-    /// read first so a failed re-add can restore them instead of losing the credential.
+    /// read first so a failed re-add can restore them. If the old item is unreadable
+    /// because of an authorization failure (for example after an ad-hoc rebuild), it
+    /// cannot be restored anyway and replacement proceeds so the user can sign in
+    /// again; other backup-read errors abort before deleting anything.
     private func replaceExistingItem(query: [String: Any], attributes: [String: Any]) throws {
-        let existingData = try readData(query: query)
+        let existingData: Data?
+        do {
+            existingData = try readData(query: query)
+        } catch let error as KeychainError where error.isAuthorizationFailure {
+            existingData = nil
+        } catch {
+            throw error
+        }
         let deleteStatus = backend.delete(query)
         guard deleteStatus == errSecSuccess || deleteStatus == errSecItemNotFound else {
             throw KeychainError.unexpectedStatus(deleteStatus)
         }
         let readdStatus = backend.add(attributes)
         guard readdStatus == errSecSuccess else {
+            let readdError = KeychainError.unexpectedStatus(readdStatus)
+            guard let existingData else { throw readdError }
             var restoreAttributes = query
             restoreAttributes[kSecValueData as String] = existingData
-            _ = backend.add(restoreAttributes)
-            throw KeychainError.unexpectedStatus(readdStatus)
+            let restoreStatus = backend.add(restoreAttributes)
+            guard restoreStatus == errSecSuccess else {
+                throw KeychainError.restoreFailed(writeStatus: readdStatus, restoreStatus: restoreStatus)
+            }
+            throw readdError
         }
     }
 
