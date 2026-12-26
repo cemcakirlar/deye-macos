@@ -210,7 +210,17 @@ public enum DeyeDataCenterURLValidator {
               host.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
             return .failure(.malformedURL)
         }
-        if let port = components.port, !(1...65535).contains(port) {
+        // Inspect the raw authority: `components.port` is nil both when no port is
+        // given and when the port number overflows `Int`, so relying on it alone
+        // would let values like `:999999999999999999999` through.
+        if let explicitPort = explicitPortText(in: trimmed) {
+            guard let port = Int(explicitPort),
+                  (1...65535).contains(port),
+                  components.port == port else {
+                return .failure(.invalidPort)
+            }
+            components.port = port
+        } else if components.port != nil {
             return .failure(.invalidPort)
         }
         guard components.query == nil, components.fragment == nil else {
@@ -232,6 +242,30 @@ public enum DeyeDataCenterURLValidator {
             return .failure(.malformedURL)
         }
         return .success(url)
+    }
+
+    /// Extracts the explicit port text from the raw authority, if one is present.
+    ///
+    /// Stops at the path, query, or fragment delimiter and skips any userinfo
+    /// (`@`) and IPv6 bracket literal so colons inside them are not mistaken
+    /// for a port separator.
+    private static func explicitPortText(in rawURL: String) -> String? {
+        guard let schemeSeparator = rawURL.range(of: "://") else { return nil }
+        let afterScheme = rawURL[schemeSeparator.upperBound...]
+        let authorityEnd = afterScheme.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" }) ?? afterScheme.endIndex
+        var authority = afterScheme[..<authorityEnd]
+
+        if let at = authority.lastIndex(of: "@") {
+            authority = authority[authority.index(after: at)...]
+        }
+        if authority.hasPrefix("[") {
+            guard let closingBracket = authority.firstIndex(of: "]") else { return nil }
+            let remainder = authority[authority.index(after: closingBracket)...]
+            guard remainder.hasPrefix(":") else { return nil }
+            return String(remainder.dropFirst())
+        }
+        guard let colon = authority.lastIndex(of: ":") else { return nil }
+        return String(authority[authority.index(after: colon)...])
     }
 }
 

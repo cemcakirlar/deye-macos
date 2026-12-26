@@ -146,10 +146,23 @@ final class DeyeModelsTests: XCTestCase {
         assertValidationFailure("https://api.example.com/v1.0/#", .queryOrFragmentNotAllowed)
     }
 
+    func testValidatorAcceptsPortBoundaries() {
+        XCTAssertEqual(validatedURL("https://api.example.com:1/v1.0/"), URL(string: "https://api.example.com:1/v1.0/"))
+        XCTAssertEqual(validatedURL("https://api.example.com:65535/v1.0/"), URL(string: "https://api.example.com:65535/v1.0/"))
+        XCTAssertEqual(validatedURL("https://api.example.com:00080/v1.0/"), URL(string: "https://api.example.com:80/v1.0/"))
+        XCTAssertEqual(validatedURL("https://[::1]:65535/v1.0/"), URL(string: "https://[::1]:65535/v1.0/"))
+    }
+
     func testValidatorRejectsOutOfRangePort() {
         assertValidationFailure("https://api.example.com:0/v1.0/", .invalidPort)
         assertValidationFailure("https://api.example.com:65536/v1.0/", .invalidPort)
         assertValidationFailure("https://api.example.com:99999/v1.0/", .invalidPort)
+        assertValidationFailure("https://api.example.com:2147483648/v1.0/", .invalidPort)
+        assertValidationFailure("https://api.example.com:9223372036854775808/v1.0/", .invalidPort)
+        assertValidationFailure("https://api.example.com:999999999999999999999/v1.0/", .invalidPort)
+        assertValidationFailure("https://api.example.com:18446744073709551616/v1.0/", .invalidPort)
+        assertValidationFailure("https://api.example.com:/v1.0/", .invalidPort)
+        assertValidationFailure("https://[::1]:999999999999999999999/v1.0/", .invalidPort)
     }
 
     func testValidatorRejectsMissingOrUnrelatedPath() {
@@ -224,6 +237,13 @@ final class DeyeModelsTests: XCTestCase {
             XCTFail("Missing /v1.0/ path must be rejected")
         case .failure(let error):
             XCTAssertEqual(error, .invalidPath)
+        }
+
+        switch DeyeDataCenter.makeCustom(from: "https://api.example.com:999999999999999999999/v1.0/") {
+        case .success:
+            XCTFail("Port overflowing Int must be rejected")
+        case .failure(let error):
+            XCTAssertEqual(error, .invalidPort)
         }
     }
 }
