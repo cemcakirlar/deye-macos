@@ -190,6 +190,17 @@ When downloading the `.zip` archive via a web browser from [GitHub Releases](htt
 
 ---
 
+## Manual CI
+
+The repository includes a manual GitHub Actions workflow at `.github/workflows/manual-build-test.yml`. It runs only when a human starts it with `workflow_dispatch`; there are no `push`, `pull_request`, or scheduled triggers.
+
+- **From GitHub:** open **Actions** → **Manual Build and Test** → **Run workflow**, then choose a branch and optionally a build configuration (default `Debug`).
+- **From the terminal:** run `gh workflow run manual-build-test.yml` (add `-f configuration=Release` to build the Release configuration).
+
+Use it as optional extra evidence before risky PRs or release preparation, not as a required status check. Local `make test` and `make build` remain the primary verification. The workflow runs the same `xcodebuild test` and `xcodebuild build` commands on a pinned `macos-26` runner with Xcode 26.6, needs no secrets, does not publish releases, and uploads logs and test results for inspection.
+
+---
+
 ## Initial Setup & Configuration
 
 Upon first launch, enter your DeyeCloud API developer credentials:
