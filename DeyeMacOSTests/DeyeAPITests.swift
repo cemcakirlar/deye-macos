@@ -882,7 +882,8 @@ final class DeyeAPITests: XCTestCase {
         let log = RequestLog()
         let pages: [Int: String] = [
             1: stationListBody(stationItems(Array(1...50)), total: 100),
-            2: stationListBody(stationItems(Array(31...80), namePrefix: "Duplicate"), total: 100)
+            2: stationListBody(stationItems(Array(31...80), namePrefix: "Duplicate"), total: 100),
+            3: stationListBody(stationItems(Array(81...100)), total: 100)
         ]
         let (api, _) = await makeAPI { request in
             log.record(request)
@@ -892,10 +893,96 @@ final class DeyeAPITests: XCTestCase {
 
         let stations = try await api.listStations(token: "token-1")
 
-        XCTAssertEqual(stations.map(\.resolvedId), Array(1...80).map { Int64($0) })
-        XCTAssertEqual(log.requests.count, 2)
+        XCTAssertEqual(stations.map(\.resolvedId), Array(1...100).map { Int64($0) })
+        XCTAssertEqual(log.requests.count, 3)
+        XCTAssertEqual(try log.requests.map { try requestedPaging($0).page }, [1, 2, 3])
         XCTAssertEqual(stations.first(where: { $0.resolvedId == 31 })?.displayName, "Station 31")
         XCTAssertEqual(stations.first(where: { $0.resolvedId == 80 })?.displayName, "Duplicate 80")
+        XCTAssertEqual(stations.first(where: { $0.resolvedId == 100 })?.displayName, "Station 100")
+    }
+
+    func testListStationsCrossPageOverlapContinuesUntilUniqueTotalReached() async throws {
+        let log = RequestLog()
+        // 100 stations; page 2 overlaps page 1 by 10 stations (41-50) after the list shifted.
+        // Raw item count reaches 100 on page 2, but only 90 unique stations exist so far,
+        // so page 3 (91-100) must still be fetched.
+        let pages: [Int: String] = [
+            1: stationListBody(stationItems(Array(1...50)), total: 100),
+            2: stationListBody(stationItems(Array(41...90), namePrefix: "Overlap"), total: 100),
+            3: stationListBody(stationItems(Array(91...100)), total: 100)
+        ]
+        let (api, _) = await makeAPI { request in
+            log.record(request)
+            let page = self.stationRequestPage(request) ?? -1
+            return .json(200, pages[page] ?? #"{"success":true,"total":100,"stationList":[]}"#)
+        }
+
+        let stations = try await api.listStations(token: "token-1")
+
+        XCTAssertEqual(stations.map(\.resolvedId), Array(1...100).map { Int64($0) })
+        XCTAssertEqual(log.requests.count, 3)
+        XCTAssertEqual(try log.requests.map { try requestedPaging($0).page }, [1, 2, 3])
+        XCTAssertEqual(stations.first(where: { $0.resolvedId == 41 })?.displayName, "Station 41")
+        XCTAssertEqual(stations.first(where: { $0.resolvedId == 100 })?.displayName, "Station 100")
+    }
+
+    func testListStationsKeptItemsWithoutResolvedIdCountTowardTotal() async throws {
+        let log = RequestLog()
+        // 100 stations: each page has 48 identified stations plus 2 without a resolved id.
+        // Items without an id cannot be deduplicated and are all kept, so they count toward
+        // the total; without them only 96 unique stations would be counted and page 3 would
+        // be requested needlessly.
+        let page1 = stationItems(Array(1...48)) + [
+            #"{"name":"Unidentified A"}"#,
+            #"{"name":"Unidentified B"}"#
+        ]
+        let page2 = stationItems(Array(51...98)) + [
+            #"{"name":"Unidentified C"}"#,
+            #"{"name":"Unidentified D"}"#
+        ]
+        let pages: [Int: String] = [
+            1: stationListBody(page1, total: 100),
+            2: stationListBody(page2, total: 100)
+        ]
+        let (api, _) = await makeAPI { request in
+            log.record(request)
+            let page = self.stationRequestPage(request) ?? -1
+            return .json(200, pages[page] ?? #"{"success":true,"total":100,"stationList":[]}"#)
+        }
+
+        let stations = try await api.listStations(token: "token-1")
+
+        XCTAssertEqual(log.requests.count, 2)
+        XCTAssertEqual(stations.count, 100)
+        XCTAssertEqual(
+            stations.map(\.resolvedId),
+            Array(1...48).map { Int64($0) } + [nil, nil]
+                + Array(51...98).map { Int64($0) } + [nil, nil]
+        )
+        XCTAssertEqual(
+            stations.suffix(3).map(\.displayName),
+            ["Station 98", "Unidentified C", "Unidentified D"]
+        )
+    }
+
+    func testListStationsCrossPageOverlapStillStopsOnShortPage() async throws {
+        let log = RequestLog()
+        // Raw count and unique count both stay below total 100, but page 2 is short (20 items):
+        // a short page still means the server has no more items, so paging stops there.
+        let pages: [Int: String] = [
+            1: stationListBody(stationItems(Array(1...50)), total: 100),
+            2: stationListBody(stationItems(Array(31...50), namePrefix: "Overlap"), total: 100)
+        ]
+        let (api, _) = await makeAPI { request in
+            log.record(request)
+            let page = self.stationRequestPage(request) ?? -1
+            return .json(200, pages[page] ?? #"{"success":true,"total":100,"stationList":[]}"#)
+        }
+
+        let stations = try await api.listStations(token: "token-1")
+
+        XCTAssertEqual(stations.map(\.resolvedId), Array(1...50).map { Int64($0) })
+        XCTAssertEqual(log.requests.count, 2)
     }
 
     func testListStationsDeduplicatesByResolvedIdAndKeepsItemsWithoutResolvedId() async throws {

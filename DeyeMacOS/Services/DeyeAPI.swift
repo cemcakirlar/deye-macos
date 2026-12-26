@@ -149,14 +149,16 @@ public actor DeyeAPI: DeyeAPIClient {
     /// `station/list` until every station is collected.
     ///
     /// Page 1 is requested with `stationListPageSize`; further pages are requested while
-    /// the total reported by page 1 has not been received. Paging stops early on an empty
-    /// or short page, when `total` is missing on page 1 (the first page is treated as the
-    /// whole list), or once `stationListMaxPages` pages have been fetched. That bounds the
-    /// request count when the server total is wrong or a page repeats. A single-page
-    /// account still makes exactly one request.
+    /// the number of unique stations collected is below the total reported by page 1.
+    /// Paging stops early on an empty or short page, when `total` is missing on page 1
+    /// (the first page is treated as the whole list), or once `stationListMaxPages` pages
+    /// have been fetched. That bounds the request count when the server total is wrong or
+    /// a page repeats. A single-page account still makes exactly one request.
     ///
     /// Items are deduplicated by `resolvedId` while preserving server order and keeping the
-    /// first occurrence; items without a resolved id cannot be matched and are kept.
+    /// first occurrence; items without a resolved id cannot be matched and are kept. Only
+    /// kept items count toward `total`, so a cross-page overlap (stations shifting between
+    /// page requests) cannot end paging before the missing tail has been fetched.
     /// A total smaller than the items returned never drops items, and a repeated `total` on
     /// later pages is ignored in favor of page 1's value.
     ///
@@ -166,7 +168,6 @@ public actor DeyeAPI: DeyeAPIClient {
     public func listStations(token: String) async throws -> [StationItem] {
         var stations: [StationItem] = []
         var seenIds = Set<Int64>()
-        var receivedCount = 0
         var expectedTotal: Int?
         var page = 1
 
@@ -178,7 +179,6 @@ public actor DeyeAPI: DeyeAPIClient {
             }
             guard !items.isEmpty else { break }
 
-            receivedCount += items.count
             for item in items {
                 if let id = item.resolvedId, !seenIds.insert(id).inserted {
                     continue
@@ -190,7 +190,9 @@ public actor DeyeAPI: DeyeAPIClient {
                 // No server total: treat page 1 as the whole list, matching the single-request behavior.
                 break
             }
-            if receivedCount >= expectedTotal {
+            // Count kept (unique) stations, not raw page items: a cross-page overlap must not
+            // stop paging while some of the total stations are still missing.
+            if stations.count >= expectedTotal {
                 break
             }
             if items.count < Self.stationListPageSize {
