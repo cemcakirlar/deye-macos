@@ -40,6 +40,12 @@ public actor DeyeAPI: DeyeAPIClient {
 
     private static let maxErrorMessageLength = 200
 
+    /// Page size requested from `station/list` (unchanged from the original single-page call).
+    private static let stationListPageSize = 50
+    /// Maximum pages fetched by one `listStations` call (20 × 50 = 1000 stations).
+    /// Caps request cost when the server total is wrong or a page keeps repeating.
+    private static let stationListMaxPages = 20
+
     private var baseURL: URL = DeyeDataCenter.europe.resolvedURL ?? URL(string: "https://eu1-developer.deyecloud.com/v1.0/")!
     private let session: URLSession
 
@@ -139,8 +145,66 @@ public actor DeyeAPI: DeyeAPIClient {
         }
     }
 
-    /// Fetches the list of stations associated with the user account
+    /// Fetches the list of stations associated with the user account, paging through
+    /// `station/list` until every station is collected.
+    ///
+    /// Page 1 is requested with `stationListPageSize`; further pages are requested while
+    /// the number of unique stations collected is below the total reported by page 1.
+    /// Paging stops early on an empty or short page, when `total` is missing on page 1
+    /// (the first page is treated as the whole list), or once `stationListMaxPages` pages
+    /// have been fetched. That bounds the request count when the server total is wrong or
+    /// a page repeats. A single-page account still makes exactly one request.
+    ///
+    /// Items are deduplicated by `resolvedId` while preserving server order and keeping the
+    /// first occurrence; items without a resolved id cannot be matched and are kept. Only
+    /// kept items count toward `total`, so a cross-page overlap (stations shifting between
+    /// page requests) cannot end paging before the missing tail has been fetched.
+    /// A total smaller than the items returned never drops items, and a repeated `total` on
+    /// later pages is ignored in favor of page 1's value.
+    ///
+    /// Failures on any page propagate as-is: `.unauthorized` lets `TokenCoordinator` refresh
+    /// the token and retry the whole call, and other errors surface instead of silently
+    /// replacing the account's station list with a truncated one.
     public func listStations(token: String) async throws -> [StationItem] {
+        var stations: [StationItem] = []
+        var seenIds = Set<Int64>()
+        var expectedTotal: Int?
+        var page = 1
+
+        while page <= Self.stationListMaxPages {
+            let response = try await fetchStationPage(token: token, page: page, size: Self.stationListPageSize)
+            let items = response.stationList ?? []
+            if page == 1 {
+                expectedTotal = response.total
+            }
+            guard !items.isEmpty else { break }
+
+            for item in items {
+                if let id = item.resolvedId, !seenIds.insert(id).inserted {
+                    continue
+                }
+                stations.append(item)
+            }
+
+            guard let expectedTotal else {
+                // No server total: treat page 1 as the whole list, matching the single-request behavior.
+                break
+            }
+            // Count kept (unique) stations, not raw page items: a cross-page overlap must not
+            // stop paging while some of the total stations are still missing.
+            if stations.count >= expectedTotal {
+                break
+            }
+            if items.count < Self.stationListPageSize {
+                break
+            }
+            page += 1
+        }
+
+        return stations
+    }
+
+    private func fetchStationPage(token: String, page: Int, size: Int) async throws -> StationListResponse {
         let url = baseURL.appendingPathComponent("station/list")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -148,7 +212,7 @@ public actor DeyeAPI: DeyeAPIClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
-        let requestBody = StationListRequest(page: 1, size: 50)
+        let requestBody = StationListRequest(page: page, size: size)
         request.httpBody = try JSONEncoder().encode(requestBody)
 
         do {
@@ -165,7 +229,7 @@ public actor DeyeAPI: DeyeAPIClient {
                 throw DeyeAPIError.serverError(msg)
             }
 
-            return listResponse.stationList ?? []
+            return listResponse
         } catch let err as DeyeAPIError {
             throw err
         } catch {
