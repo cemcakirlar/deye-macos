@@ -5,6 +5,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 > **macOS Gatekeeper note:** Because this open-source build is distributed outside the Mac App Store without a paid Apple Developer ID, release archives are ad-hoc signed and not notarized, so macOS Gatekeeper may show a warning on first launch after downloading from GitHub Releases. See [Installing from GitHub Releases (macOS Gatekeeper)](README.md#3-installing-from-github-releases-macos-gatekeeper) in the README for how to verify the SHA-256 checksum and open the app with **System Settings ➔ Privacy & Security ➔ Open Anyway**.
 
+## [v1.1.0] - 2026-12-27
+
+### 🚀 Features
+- feat(security): store credentials in macOS Keychain with migration (#15) (`9df1b70`)
+
+### 🐛 Bug Fixes
+- fix(security): validate custom data center URLs strictly (#22) (`8aef502`)
+- fix(api): page through all stations in listStations (#21) (`4b3de41`)
+- fix(api): validate HTTP status and report DeyeAPI errors accurately (#18) (`272ae56`)
+- fix(release): fail closed in build and release scripts (#17) (`b04fda8`)
+- fix(auth): refresh expired access tokens on every API call (#16) (`012a94d`)
+
+### ⚡ Performance & Refactoring
+- refactor: centralize derived power-flow presentation across views (#19) (`877d5eb`)
+
+### 🔧 Maintenance & Tooling
+- docs(install): record ad-hoc signing decision and replace Gatekeeper bypass guidance (#24) (`67292ac`)
+- docs: align README with actual behavior and dedupe Gatekeeper notes (#23) (`0904e26`)
+- ci: add manual workflow_dispatch build-and-test workflow (#20) (`e4acca7`)
+- test: add hermetic unit test target and make test command (#14) (`8ea3273`)
+- docs: add AGENTS.md with repo rules, architecture map, and workflow (#13) (`812875e`)
+
+---
+
+### 🍏 macOS Installation & Gatekeeper Note
+First launch from the downloaded zip may be blocked by Gatekeeper because the app is ad-hoc signed and not notarized. See [Installing from GitHub Releases (macOS Gatekeeper)](README.md#3-installing-from-github-releases-macos-gatekeeper) in the README to verify the SHA-256 checksum and open the app with **System Settings ➔ Privacy & Security ➔ Open Anyway**.
+
+
 ## [v1.0.4] - 2026-09-26
 
 ### 🚀 Features
