@@ -120,14 +120,16 @@ public actor DeyeAPI: DeyeAPIClient {
 
             let tokenResponse = try Self.decode(TokenResponse.self, from: data)
 
-            guard tokenResponse.success == true,
-                  let token = tokenResponse.accessToken,
-                  !token.isEmpty else {
-                let msg = tokenResponse.msg ?? "HTTP \(httpResponse.statusCode)"
+            guard tokenResponse.success == true else {
+                let fallback = "Kimlik bilgileri reddedildi (HTTP \(httpResponse.statusCode))"
+                let msg = Self.sanitizedServerMessage(tokenResponse.msg) ?? fallback
                 throw DeyeAPIError.invalidCredentials(msg)
             }
 
-            let cleanToken = token.hasPrefix("Bearer ") ? String(token.dropFirst(7)).trimmingCharacters(in: .whitespaces) : token
+            guard let cleanToken = Self.cleanAccessToken(tokenResponse.accessToken) else {
+                throw DeyeAPIError.decodingError("yanıtta erişim anahtarı eksik veya geçersiz")
+            }
+
             self.baseURL = effectiveBaseURL
             return AccessToken(value: cleanToken, expiresIn: TokenExpiry.parseExpiresIn(tokenResponse.expiresIn))
         } catch let err as DeyeAPIError {
@@ -159,7 +161,8 @@ public actor DeyeAPI: DeyeAPIClient {
 
             let listResponse = try Self.decode(StationListResponse.self, from: data)
             if listResponse.success == false {
-                throw DeyeAPIError.serverError(listResponse.msg ?? "İstasyon listesi alınamadı")
+                let msg = Self.sanitizedServerMessage(listResponse.msg) ?? "İstasyon listesi alınamadı"
+                throw DeyeAPIError.serverError(msg)
             }
 
             return listResponse.stationList ?? []
@@ -192,7 +195,8 @@ public actor DeyeAPI: DeyeAPIClient {
 
             let latestResponse = try Self.decode(StationLatestResponse.self, from: data)
             if latestResponse.success == false {
-                throw DeyeAPIError.serverError(latestResponse.msg ?? "Anlık veri alınamadı")
+                let msg = Self.sanitizedServerMessage(latestResponse.msg) ?? "Anlık veri alınamadı"
+                throw DeyeAPIError.serverError(msg)
             }
 
             return latestResponse
@@ -266,9 +270,7 @@ public actor DeyeAPI: DeyeAPIClient {
                 return nil
             }
             for key in ["msg", "message"] {
-                if let raw = dictionary[key] as? String,
-                   let message = sanitizedMessage(raw),
-                   !looksLikeMarkup(message) {
+                if let message = sanitizedServerMessage(dictionary[key] as? String) {
                     return message
                 }
             }
@@ -276,11 +278,34 @@ public actor DeyeAPI: DeyeAPIClient {
         }
 
         guard let raw = String(data: data, encoding: .utf8),
-              !looksLikeMarkup(raw),
-              let snippet = sanitizedMessage(raw) else {
+              let snippet = sanitizedServerMessage(raw) else {
             return nil
         }
         return snippet
+    }
+
+    /// Applies the same sanitization rules to both HTTP error bodies and
+    /// `success: false` response messages before they reach user-facing errors.
+    private static func sanitizedServerMessage(_ raw: String?) -> String? {
+        guard let raw,
+              let message = sanitizedMessage(raw),
+              !looksLikeMarkup(message) else {
+            return nil
+        }
+        return message
+    }
+
+    private static func cleanAccessToken(_ raw: String?) -> String? {
+        guard var token = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !token.isEmpty else {
+            return nil
+        }
+        if token.lowercased().hasPrefix("bearer ") {
+            token = String(token.dropFirst("Bearer ".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        } else if token.caseInsensitiveCompare("Bearer") == .orderedSame {
+            token = ""
+        }
+        return token.isEmpty ? nil : token
     }
 
     private static func sanitizedMessage(_ raw: String) -> String? {

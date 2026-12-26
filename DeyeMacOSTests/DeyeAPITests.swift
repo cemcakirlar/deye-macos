@@ -287,6 +287,172 @@ final class DeyeAPITests: XCTestCase {
         XCTAssertEqual(message, "invalid password")
     }
 
+    // MARK: - 200 success:false message sanitization and token validation
+
+    func testFetchTokenSuccessFalseWithHTMLMessageUsesSafeFallback() async {
+        let (api, _) = await makeAPI { _ in
+            .json(200, #"{"success":false,"code":"2102","msg":"<html><body><h1>Bad credentials</h1></body></html>"}"#)
+        }
+
+        let error = await captureAPIError {
+            _ = try await self.fetchToken(api)
+        }
+
+        guard let error, case .invalidCredentials(let message) = error else {
+            return XCTFail("Expected invalidCredentials, got \(String(describing: error))")
+        }
+        XCTAssertEqual(message, "Kimlik bilgileri reddedildi (HTTP 200)")
+        XCTAssertFalse(message.contains("<"))
+        XCTAssertFalse(message.localizedLowercase.contains("html"))
+        XCTAssertEqual(error.errorDescription, "Kimlik doğrulama hatası: Kimlik bilgileri reddedildi (HTTP 200)")
+    }
+
+    func testListStationsSuccessFalseWithLongMessageIsSanitizedAndCapped() async {
+        let longMessage = String(repeating: "x", count: 260)
+        let (api, _) = await makeAPI { _ in
+            .json(
+                200,
+                #"{"success":false,"code":"500","msg":"Satır 1\n\tSatır 2 "#
+                    + longMessage
+                    + #""}"#
+            )
+        }
+
+        let error = await captureAPIError {
+            _ = try await api.listStations(token: "token-1")
+        }
+
+        let collapsed = "Satır 1 Satır 2 " + longMessage
+        let expected = String(collapsed.prefix(200)) + "…"
+        guard let error, case .serverError(let message) = error else {
+            return XCTFail("Expected serverError, got \(String(describing: error))")
+        }
+        XCTAssertEqual(message, expected)
+        XCTAssertEqual(message.count, 201)
+        XCTAssertTrue(message.hasSuffix("…"))
+        XCTAssertFalse(message.contains("\n"))
+        XCTAssertFalse(message.contains("\t"))
+    }
+
+    func testStationLatestSuccessFalseWithNormalMessageThrowsServerError() async {
+        let (api, _) = await makeAPI { _ in
+            .json(200, #"{"success":false,"code":"500","msg":"Anlık veri kaynağı yanıt vermedi"}"#)
+        }
+
+        let error = await captureAPIError {
+            _ = try await api.fetchStationLatest(token: "token-1", stationId: 42)
+        }
+
+        guard let error, case .serverError(let message) = error else {
+            return XCTFail("Expected serverError, got \(String(describing: error))")
+        }
+        XCTAssertEqual(message, "Anlık veri kaynağı yanıt vermedi")
+        XCTAssertEqual(error.errorDescription, "Deye Sunucu Hatası: Anlık veri kaynağı yanıt vermedi")
+    }
+
+    func testErrorStatusJSONWithHTMLMessageUsesFallback() async {
+        let (api, _) = await makeAPI { _ in
+            .json(400, #"{"success":false,"code":"400","msg":"<b>Bad request</b>"}"#)
+        }
+
+        let error = await captureAPIError {
+            _ = try await api.listStations(token: "token-1")
+        }
+
+        guard let error, case .requestError(let statusCode, let message) = error else {
+            return XCTFail("Expected requestError, got \(String(describing: error))")
+        }
+        XCTAssertEqual(statusCode, 400)
+        XCTAssertEqual(message, "Sunucu isteği reddetti")
+        XCTAssertFalse(message.contains("<"))
+    }
+
+    func testPlainTextSnippetCollapsesControlCharactersAndCapsLength() async {
+        let longText = String(repeating: "a", count: 250)
+        let (api, _) = await makeAPI { _ in
+            .text(500, "First\n\tline\r\n" + longText)
+        }
+
+        let error = await captureAPIError {
+            _ = try await api.listStations(token: "token-1")
+        }
+
+        let collapsed = "First line " + longText
+        let expected = String(collapsed.prefix(200)) + "…"
+        guard let error, case .serverError(let message) = error else {
+            return XCTFail("Expected serverError, got \(String(describing: error))")
+        }
+        XCTAssertEqual(message, expected)
+        XCTAssertEqual(message.count, 201)
+        XCTAssertFalse(message.contains("\n"))
+        XCTAssertFalse(message.contains("\t"))
+        XCTAssertFalse(message.contains("\r"))
+    }
+
+    func testFetchTokenSuccessWithMissingTokenThrowsDecodingError() async {
+        let (api, _) = await makeAPI { _ in
+            .json(200, #"{"success":true,"code":"1000000","msg":"success","expiresIn":"3600"}"#)
+        }
+
+        let error = await captureAPIError {
+            _ = try await self.fetchToken(api)
+        }
+
+        guard let error, case .decodingError(let detail) = error else {
+            return XCTFail("Expected decodingError, got \(String(describing: error))")
+        }
+        XCTAssertEqual(detail, "yanıtta erişim anahtarı eksik veya geçersiz")
+        XCTAssertEqual(error.errorDescription, "Sunucu yanıtı okunamadı: yanıtta erişim anahtarı eksik veya geçersiz")
+        XCTAssertFalse(error.localizedDescription.contains("HTTP 200"))
+    }
+
+    func testFetchTokenSuccessWithWhitespaceOnlyTokenThrowsDecodingError() async {
+        let (api, _) = await makeAPI { _ in
+            .json(200, #"{"success":true,"accessToken":"   \n\t","expiresIn":"3600"}"#)
+        }
+
+        let error = await captureAPIError {
+            _ = try await self.fetchToken(api)
+        }
+
+        guard let error, case .decodingError(let detail) = error else {
+            return XCTFail("Expected decodingError, got \(String(describing: error))")
+        }
+        XCTAssertEqual(detail, "yanıtta erişim anahtarı eksik veya geçersiz")
+    }
+
+    func testFetchTokenSuccessWithBearerOnlyTokenThrowsDecodingError() async {
+        for rawToken in ["Bearer   ", "Bearer"] {
+            let (api, _) = await makeAPI { _ in
+                .json(200, #"{"success":true,"accessToken":"\#(rawToken)","expiresIn":"3600"}"#)
+            }
+
+            let error = await captureAPIError {
+                _ = try await self.fetchToken(api)
+            }
+
+            guard let error, case .decodingError(let detail) = error else {
+                return XCTFail("Expected decodingError for \(rawToken), got \(String(describing: error))")
+            }
+            XCTAssertEqual(detail, "yanıtta erişim anahtarı eksik veya geçersiz")
+        }
+    }
+
+    func testUnexpectedNonErrorStatusMapsToInvalidResponse() async {
+        let (api, _) = await makeAPI { _ in
+            .empty(304)
+        }
+
+        let error = await captureAPIError {
+            _ = try await self.fetchToken(api)
+        }
+
+        guard let error, case .invalidResponse = error else {
+            return XCTFail("Expected invalidResponse, got \(String(describing: error))")
+        }
+        XCTAssertEqual(error.errorDescription, "Sunucudan geçersiz veri alındı")
+    }
+
     // MARK: - fetchToken HTTP errors
 
     func testFetchTokenBadRequestMapsToInvalidCredentialsWithServerMessage() async {
