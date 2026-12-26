@@ -26,12 +26,13 @@ jobs:
     timeout-minutes: 30
     env:
       CONFIGURATION: ${{ inputs.configuration || 'Debug' }}
-      LOG_DIR: ${{ runner.temp }}/ci-logs
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
 
       - name: Select pinned Xcode 26.6
+        env:
+          LOG_DIR: ${{ runner.temp }}/ci-logs
         run: |
           XCODE_APP="/Applications/Xcode_26.6.app"
           if [ ! -d "$XCODE_APP" ]; then
@@ -44,6 +45,8 @@ jobs:
           xcodebuild -version | tee "$LOG_DIR/xcode-version.log"
 
       - name: Run unit tests
+        env:
+          LOG_DIR: ${{ runner.temp }}/ci-logs
         run: |
           set -o pipefail
           rm -rf "$LOG_DIR/TestResults.xcresult"
@@ -58,6 +61,8 @@ jobs:
 
       - name: Build app
         if: ${{ !cancelled() }}
+        env:
+          LOG_DIR: ${{ runner.temp }}/ci-logs
         run: |
           set -o pipefail
           xcodebuild build \
@@ -71,6 +76,8 @@ jobs:
 
       - name: Show failure log tails
         if: failure()
+        env:
+          LOG_DIR: ${{ runner.temp }}/ci-logs
         run: |
           for log in "$LOG_DIR/test.log" "$LOG_DIR/build.log"; do
             if [ -f "$log" ]; then
@@ -85,6 +92,6 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: manual-build-test-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ env.LOG_DIR }}/
+          path: ${{ runner.temp }}/ci-logs/
           if-no-files-found: warn
           retention-days: 14
