@@ -23,7 +23,7 @@ Seamlessly integrates with the DeyeCloud Open API across global regions (Europe,
     - **Europe, Turkey & Africa (`eu1`)**
     - **North & South America (`us1`)**
     - **India (`india`)**
-  - **Custom / New Data Center URL:** Enter a Deye OpenAPI v1.0 root endpoint to future-proof against new cloud regions without requiring app updates. Custom URLs must use `https://` and end in `/v1.0/` (host required; optional port 1–65535; no embedded credentials, query string, or fragment). Validation errors are shown inline before login. If a stored data center is later invalid, the app falls back to the default Europe server, repairs the saved preference, and shows a notice.
+  - **Custom / New Data Center URL:** Enter a Deye OpenAPI v1.0 root endpoint to future-proof against new cloud regions without requiring app updates. Custom URLs must use `https://` and end in `/v1.0` or `/v1.0/` (normalized to `/v1.0/`; host required; optional port 1–65535; no embedded credentials, query string, or fragment). Validation errors are shown inline before login. If a stored data center is later invalid, the app falls back to the default Europe server, repairs the saved preference, and shows a notice.
   - The selected data center is remembered across sessions in the app's preferences (`UserDefaults`; it is not a secret) and displayed in Settings.
 - **Real-Time Energy Metrics:**
   - Solar generation (PV - W / kW)
@@ -227,7 +227,7 @@ Use it as optional extra evidence before risky PRs or release preparation, not a
 
 Upon first launch, enter your DeyeCloud API developer credentials:
 
-1. **Veri Merkezi (Data Center):** Choose the region where your Deye account was registered (*Europe, Turkey & Africa*, *Americas*, *India*, or enter a *Custom URL* using HTTPS and ending in `/v1.0/`).
+1. **Veri Merkezi (Data Center):** Choose the region where your Deye account was registered (*Europe, Turkey & Africa*, *Americas*, *India*, or enter a *Custom URL* using HTTPS and ending in `/v1.0` or `/v1.0/`, normalized to `/v1.0/`).
 2. **App ID:** Your App ID from the DeyeCloud Developer Portal.
 3. **App Secret:** Your App Secret from the DeyeCloud Developer Portal.
 4. **Email / Username:** Your Deye registered user account.
