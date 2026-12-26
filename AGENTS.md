@@ -13,7 +13,7 @@ Architecture map:
 | `DeyeMacOS/App/DeyeMacOSApp.swift` | Entry point (`AppDelegate` + `@main` app). Sets Dock visibility before launch and declares the main `Window` (`id: "main"`), `MenuBarExtra` (`.window` style), and `Settings` scene. |
 | `DeyeMacOS/App/AppState.swift` | `@MainActor` `ObservableObject`: session/login state, polling timer, station selection, snapshot cache, config accessors, login/logout/refresh. |
 | `DeyeMacOS/Models/` | `AppConfig` (persisted settings, legacy threshold migration), `DeyeModels` (API DTOs, credentials, menu-bar modes, data centers), `StationSnapshot` (normalized telemetry, threshold helpers, staleness). |
-| `DeyeMacOS/Services/` | `DeyeAPI` (actor `URLSession` client), `CredentialStore` (current credential storage), `CryptoHelper` (SHA-256 hex), `WindowManager` (main window lifecycle), `LaunchIntegration` (Dock policy and login item), `Formatters`. |
+| `DeyeMacOS/Services/` | `DeyeAPI` (actor `URLSession` client), `CredentialStore` (Keychain-backed credential storage and legacy `UserDefaults` migration), `KeychainClient` (generic-password Keychain wrapper with injectable backend), `CryptoHelper` (SHA-256 hex), `WindowManager` (main window lifecycle), `LaunchIntegration` (Dock policy and login item), `Formatters`. |
 | `DeyeMacOS/Services/WindowManager.swift` | Owns the main window: closing hides it (`orderOut`), reopening shows it, startup visibility follows `showMainWindowOnLaunch`; app stays alive with no visible windows. |
 | `DeyeMacOS/Views/` | `MainDashboardView`, `MenuBarLabelView`, `MenuBarPopoverView`, `LoginView`, `StationPickerView`, `SettingsView`. |
 | `DeyeMacOS/Views/Components/` | `EnergyCard`, `BatterySOCView`, `PowerFlowDiagram`. |
@@ -43,7 +43,7 @@ Menu-bar-first behavior: the Dock icon is hidden by default (`showInDock = false
 | `make release-dry-run` | Simulate the release cycle without permanent changes. |
 
 - Build output: `.build/DerivedData/Build/Products/<Config>/DeyeMacOS.app`.
-- **Tests:** `DeyeMacOSTests` XCTest target covers pure model, config, formatter, and epoch logic. Run `make test` (or `xcodebuild test -project DeyeMacOS.xcodeproj -scheme DeyeMacOS -destination 'platform=macOS'`). Tests are hermetic: no network calls and no `UserDefaults.standard` use.
+- **Tests:** `DeyeMacOSTests` XCTest target covers pure model, config, formatter, epoch, credential store, and Keychain wrapper logic. Run `make test` (or `xcodebuild test -project DeyeMacOS.xcodeproj -scheme DeyeMacOS -destination 'platform=macOS'`). Tests are hermetic: no network calls, no `UserDefaults.standard` use, and no real Keychain access (credential tests inject in-memory fakes).
 - **CI:** no automated checks or CI workflow exist yet. CI is manual-only (see Workflow).
 
 ## Conventions
@@ -60,7 +60,7 @@ Menu-bar-first behavior: the Dock icon is hidden by default (`showInDock = false
 ## Security guardrails
 
 - Never commit credentials, tokens, keys, or secrets, and never print or paste them into logs, issues, PRs, or chat.
-- Credentials (app secret, password, access token) are currently stored via `CredentialStore` in plaintext `UserDefaults` (sandbox container, keys prefixed `deye_cred_`). Keychain migration is tracked separately; do not add another secret store in the meantime.
+- Credentials (`appSecret`, `password`, `access_token`) are stored via `CredentialStore` as macOS Keychain generic-password items: service `com.deye.DeyeMacOS.credentials`, accounts `app_secret` / `password` / `access_token`. The default file-based Keychain is used; it ignores `kSecAttrAccessible*`, so do not set or claim data-protection accessibility attributes for these items. Never store secrets in `UserDefaults` or any other plaintext store. Legacy plaintext `deye_cred_*` keys (and the older base64 `deye_sec_store_*` keys) are migrated once at startup and deleted; a legacy key never overwrites an existing Keychain value. Do not add another secret store in the meantime.
 - App Sandbox with `com.apple.security.network.client` is intentional. Do not weaken, remove, or broaden entitlements or permissions without explicit owner approval.
 - Custom data-center endpoints must use **HTTPS**. URL validation is tracked separately; do not introduce plain HTTP or non-TLS endpoints.
 
@@ -83,4 +83,5 @@ Menu-bar-first behavior: the Dock icon is hidden by default (`showInDock = false
 
 - `scripts/build.sh` pipes `xcodebuild` through `grep ... || true` and can report success from a stale `.app` bundle; `scripts/release.sh` can hide commit failures and force-pushes tags. Tracked in #5.
 - Derived grid/battery power-flow and threshold logic is duplicated across `MainDashboardView`, `MenuBarPopoverView`, `MenuBarLabelView`, `PowerFlowDiagram`, and `SettingsView`; update all surfaces together until centralized in #7.
-- `README.md` has drifted from the code (#11): it claims Swift 6 while the project uses Swift 5 language mode, lists a 50 W grid import default while `AppConfig` defaults to 150 W, and overstates credential storage security. Verify against `project.pbxproj` and source.
+- Keychain and ad-hoc signing: the data-protection keychain (`kSecUseDataProtectionKeychain`) needs restricted `keychain-access-groups` / application-identifier entitlements authorized by a provisioning profile; ad-hoc signed builds get `errSecMissingEntitlement` (and adding the entitlement ad-hoc kills the process). The data-protection-only `kSecAttrAccessible*` attributes are ignored by the file-based keychain, so do not set or claim them there. The file-based keychain's item ACL is bound to the creating binary's cdhash, so a rebuild with a new cdhash cannot read older items (`errSecAuthFailed`). `SystemKeychainBackend` disables user interaction so this never turns into recurring system password prompts; the app surfaces an error and asks for a fresh sign-in. Saving fresh credentials over an unreadable item skips the unusable backup and replaces it (delete + re-add), so re-login works. Login persists across relaunches of the same build; prompt-free persistence across rebuilds/updates requires Developer ID signing (or provisioning-authorized keychain entitlements, which requires owner approval). Do not "fix" this by adding entitlements or signing identities on your own.
+- `README.md` has drifted from the code (#11): it claims Swift 6 while the project uses Swift 5 language mode and lists a 50 W grid import default while `AppConfig` defaults to 150 W. Verify against `project.pbxproj` and source.

@@ -39,8 +39,9 @@ Seamlessly integrates with the DeyeCloud Open API across global regions (Europe 
     - **Battery Discharge (Draw) Threshold:** Filters small battery BMS drain fluctuations.
   - Values below the chosen threshold are treated as balanced / idle (0 W).
 - **Security-First Architecture:**
-  - Sensitive credentials (App Secret, password, API tokens) are securely stored in the sandboxed application container; no external password prompt interruptions.
-  - Password hashing via CryptoKit SHA-256 hex compliant with DeyeCloud API specifications.
+  - Sensitive credentials (App Secret, account password, access token) are stored as generic-password items in the macOS login (file-based) Keychain, scoped to the app's service (`com.deye.DeyeMacOS.credentials`). The file-based Keychain ignores `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` (that attribute only applies to the data protection Keychain), so the app does not set or claim it. Legacy plaintext `UserDefaults` keys (`deye_cred_*`, plus older base64 `deye_sec_store_*` keys) are migrated once at startup and deleted; a legacy key never overwrites an existing Keychain value.
+  - The app suppresses legacy Keychain password prompts and treats an unreadable item as a request to sign in again. Ad-hoc signed builds (no Developer ID certificate) have a code identity tied to the binary hash, so Keychain items created by a previous build may not be readable after rebuilding or updating the app; signing in again replaces the unreadable item. A Developer ID signed build keeps the login across updates.
+  - SHA-256 via CryptoKit is used only for the DeyeCloud API password hash, not for credential storage.
   - Strict App Sandbox entitlement (`com.apple.security.network.client`) allowing outgoing API connections only.
 - **Multi-Station Support:**
   - Automatic detection of multiple power stations linked to your account with a quick station switcher (`StationPickerView`).
@@ -60,7 +61,7 @@ Seamlessly integrates with the DeyeCloud Open API across global regions (Europe 
 | **User Interface** | SwiftUI (macOS 14.0+ Sonoma / macOS 15.0+ Sequoia) |
 | **macOS Native Components** | MenuBarExtra (.window), WindowGroup, SF Symbols |
 | **Networking & API** | URLSession (async/await), Codable JSON |
-| **Cryptography & Storage** | Apple CryptoKit (SHA-256), App Sandboxed Local Storage |
+| **Cryptography & Storage** | Apple CryptoKit (SHA-256), macOS Keychain (generic passwords), App Sandbox |
 | **Build System** | Xcode Project (`DeyeMacOS.xcodeproj`) & Swift Package Manager (`Package.swift`) |
 
 ---
@@ -91,7 +92,8 @@ deye-macos/
 │   │   └── StationSnapshot.swift# Normalized real-time energy snapshot model
 │   ├── Services/
 │   │   ├── DeyeAPI.swift        # URLSession async/await client with 401 auto-retry
-│   │   ├── CredentialStore.swift# Sandboxed persistent credential store
+│   │   ├── CredentialStore.swift# Keychain-backed credential store + legacy migration
+│   │   ├── KeychainClient.swift # Generic-password Keychain wrapper (injectable backend)
 │   │   ├── CryptoHelper.swift   # CryptoKit SHA-256 hex utilities
 │   │   └── Formatters.swift     # Power (W/kW), percentage, and timestamp formatters
 │   ├── Views/
@@ -198,7 +200,7 @@ Upon first launch, enter your DeyeCloud API developer credentials:
 4. **Email / Username:** Your Deye registered user account.
 5. **Password:** Your Deye account password.
 
-Credentials and data center selections are saved securely in the app's sandboxed storage. Subsequent launches will automatically log in and begin streaming data without prompting.
+Credentials are saved in the macOS Keychain and data center selections in the app's sandboxed preferences. Subsequent launches will automatically log in and begin streaming data without prompting (ad-hoc signed local builds may need a fresh sign-in after a rebuild; see Security-First Architecture above).
 
 ### Threshold & Sensitivity Tuning
 
