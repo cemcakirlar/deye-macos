@@ -1,5 +1,24 @@
 import Foundation
 
+/// Result of `AppConfig.loadDetailed(defaults:)`.
+public struct AppConfigLoadResult: Equatable, Sendable {
+    public var config: AppConfig
+    /// User-facing Turkish notice when a stored data center was invalid and replaced by the default.
+    public var dataCenterFallbackNotice: String?
+    /// True when the stored data center needs to be saved back (fallback or normalization).
+    public var didRepairStoredDataCenter: Bool
+
+    public init(
+        config: AppConfig,
+        dataCenterFallbackNotice: String? = nil,
+        didRepairStoredDataCenter: Bool = false
+    ) {
+        self.config = config
+        self.dataCenterFallbackNotice = dataCenterFallbackNotice
+        self.didRepairStoredDataCenter = didRepairStoredDataCenter
+    }
+}
+
 public struct AppConfig: Codable, Sendable, Equatable {
     public var appId: String = ""
     public var emailOrUsername: String = ""
@@ -40,6 +59,13 @@ public struct AppConfig: Codable, Sendable, Equatable {
     }
 
     public static func load(defaults: UserDefaults = .standard) -> AppConfig {
+        loadDetailed(defaults: defaults).config
+    }
+
+    /// Loads the persisted config and reports whether a stored data center was
+    /// invalid or needed normalization. The stored value is not written back here;
+    /// callers persist `config` when `didRepairStoredDataCenter` is true.
+    public static func loadDetailed(defaults: UserDefaults = .standard) -> AppConfigLoadResult {
         var config = AppConfig()
         config.appId = defaults.string(forKey: Keys.appId) ?? ""
         config.emailOrUsername = defaults.string(forKey: Keys.emailOrUsername) ?? ""
@@ -70,13 +96,37 @@ public struct AppConfig: Codable, Sendable, Equatable {
         config.showInDock = defaults.bool(forKey: Keys.showInDock)
         config.openAtLogin = defaults.bool(forKey: Keys.openAtLogin)
 
-        if let data = defaults.data(forKey: Keys.selectedDataCenter),
-           let savedCenter = try? JSONDecoder().decode(DeyeDataCenter.self, from: data) {
-            config.selectedDataCenter = savedCenter
+        var fallbackNotice: String?
+        var didRepairDataCenter = false
+
+        if let data = defaults.data(forKey: Keys.selectedDataCenter) {
+            if let savedCenter = try? JSONDecoder().decode(DeyeDataCenter.self, from: data) {
+                if let normalized = savedCenter.normalized() {
+                    config.selectedDataCenter = normalized
+                    if normalized != savedCenter {
+                        didRepairDataCenter = true
+                    }
+                } else {
+                    config.selectedDataCenter = .europe
+                    didRepairDataCenter = true
+                    fallbackNotice = invalidDataCenterNotice
+                }
+            } else {
+                config.selectedDataCenter = .europe
+                didRepairDataCenter = true
+                fallbackNotice = invalidDataCenterNotice
+            }
         }
 
-        return config
+        return AppConfigLoadResult(
+            config: config,
+            dataCenterFallbackNotice: fallbackNotice,
+            didRepairStoredDataCenter: didRepairDataCenter
+        )
     }
+
+    /// Turkish notice shown when a stored data-center address was invalid and replaced by the default.
+    public static let invalidDataCenterNotice = "Kayıtlı veri merkezi adresi geçersiz veya okunamadı; varsayılan sunucuya (\(DeyeDataCenter.europe.name)) dönüldü. Özel sunucu kullanıyorsanız giriş ekranından adresi yeniden girin."
 
     public func save(defaults: UserDefaults = .standard) {
         defaults.set(appId, forKey: Keys.appId)

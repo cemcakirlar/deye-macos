@@ -62,10 +62,14 @@ public actor DeyeAPI: DeyeAPIClient {
         return config
     }
 
-    /// Sets the active data center for API calls
-    public func setDataCenter(_ dataCenter: DeyeDataCenter) {
-        if let url = dataCenter.resolvedURL {
+    /// Sets the active data center for API calls. Throws a `DeyeDataCenterValidationError`
+    /// and leaves the current base URL unchanged when the endpoint is invalid.
+    public func setDataCenter(_ dataCenter: DeyeDataCenter) throws {
+        switch dataCenter.validationResult {
+        case .success(let url):
             self.baseURL = url
+        case .failure(let error):
+            throw error
         }
     }
 

@@ -70,12 +70,23 @@ public struct LoginView: View {
                     .pickerStyle(.menu)
 
                     if selectedCenterId == "custom" {
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: 4) {
                             TextField("https://sunucu-adresi.deyecloud.com/v1.0/", text: $customURLText)
                                 .textFieldStyle(.roundedBorder)
-                            Text("Deye OpenAPI v1.0 kök URL adresini girin.")
+                            switch customURLValidation {
+                            case .success:
+                                Text("Deye OpenAPI v1.0 kök URL adresini girin.")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            case .failure(let error):
+                                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                    Text(error.localizedDescription)
+                                }
                                 .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.red)
+                                .accessibilityElement(children: .combine)
+                            }
                         }
                         .padding(.top, 2)
                     }
@@ -133,6 +144,22 @@ public struct LoginView: View {
             }
             .frame(maxWidth: 380)
 
+            if let notice = appState.dataCenterFallbackNotice {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text(notice)
+                        .font(.caption)
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                }
+                .padding(10)
+                .frame(maxWidth: 380, alignment: .leading)
+                .background(Color.orange.opacity(0.12))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+
             if let error = appState.errorMessage {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -159,13 +186,13 @@ public struct LoginView: View {
 
                 let targetCenter: DeyeDataCenter
                 if selectedCenterId == "custom" {
-                    let cleanURL = customURLText.trimmingCharacters(in: .whitespacesAndNewlines)
-                    targetCenter = DeyeDataCenter(
-                        id: "custom",
-                        name: "Özel (\(cleanURL))",
-                        apiURL: cleanURL,
-                        isCustom: true
-                    )
+                    switch DeyeDataCenter.makeCustom(from: customURLText) {
+                    case .success(let center):
+                        targetCenter = center
+                    case .failure(let error):
+                        appState.errorMessage = error.localizedDescription
+                        return
+                    }
                 } else {
                     targetCenter = DeyeDataCenter.defaults.first(where: { $0.id == selectedCenterId }) ?? .europe
                 }
@@ -221,9 +248,12 @@ public struct LoginView: View {
             !password.isEmpty
 
         if selectedCenterId == "custom" {
-            let customValid = customURLText.trimmingCharacters(in: .whitespaces).hasPrefix("http")
-            return baseValid && customValid
+            guard case .success = customURLValidation else { return false }
         }
         return baseValid
+    }
+
+    private var customURLValidation: Result<URL, DeyeDataCenterValidationError> {
+        DeyeDataCenterURLValidator.validate(customURLText)
     }
 }
