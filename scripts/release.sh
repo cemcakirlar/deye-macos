@@ -296,13 +296,10 @@ if [ ${#OTHERS[@]} -gt 0 ]; then
     RELEASE_NOTES+="\n"
 fi
 
-# Append macOS Gatekeeper guidance for end users
+# Append a short canonical Gatekeeper note linking to the README
 RELEASE_NOTES+="---\n\n"
 RELEASE_NOTES+="### 🍏 macOS Installation & Gatekeeper Note\n"
-RELEASE_NOTES+="Because this open-source build is distributed outside the Mac App Store without a paid Apple Developer ID, macOS Gatekeeper may show a warning (*\"Apple could not verify...\"*) on first launch.\n\n"
-RELEASE_NOTES+="**To open the app, run this single command in Terminal:**\n"
-RELEASE_NOTES+="\`\`\`bash\nxattr -cr \"/Applications/Deye Solar Monitor.app\"\n\`\`\`\n"
-RELEASE_NOTES+="*Alternatively, open **System Settings ➔ Privacy & Security** and click **Open Anyway**.* \n\n"
+RELEASE_NOTES+="First launch from the downloaded zip may be blocked by Gatekeeper. See [Installing from GitHub Releases (macOS Gatekeeper)](README.md#3-installing-from-github-releases-macos-gatekeeper) in the README for the one-time Terminal command and the System Settings alternative.\n\n"
 
 if [ ${#FEATS[@]} -eq 0 ] && [ ${#FIXES[@]} -eq 0 ] && [ ${#PERFS[@]} -eq 0 ] && [ ${#CHORES[@]} -eq 0 ] && [ ${#OTHERS[@]} -eq 0 ]; then
     RELEASE_NOTES+="### 📦 Changes\n- Release v${NEW_VERSION} of Deye Solar Monitor.\n\n"
