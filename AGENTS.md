@@ -44,7 +44,7 @@ Menu-bar-first behavior: the Dock icon is hidden by default (`showInDock = false
 
 - Build output: `.build/DerivedData/Build/Products/<Config>/DeyeMacOS.app`.
 - **Tests:** `DeyeMacOSTests` XCTest target covers pure model, config, formatter, epoch, credential store, and Keychain wrapper logic. Run `make test` (or `xcodebuild test -project DeyeMacOS.xcodeproj -scheme DeyeMacOS -destination 'platform=macOS'`). Tests are hermetic: no network calls, no `UserDefaults.standard` use, and no real Keychain access (credential tests inject in-memory fakes).
-- **CI:** no automated checks or CI workflow exist yet. CI is manual-only (see Workflow).
+- **CI:** manual-only. The only workflow is `.github/workflows/manual-build-test.yml` (`workflow_dispatch` only, no automatic triggers), which runs the unit tests and app build on a pinned `macos-26` runner with Xcode 26.6 and uploads logs and test results. Trigger it only on explicit owner request (see Workflow).
 
 ## Conventions
 
@@ -70,7 +70,7 @@ Menu-bar-first behavior: the Dock icon is hidden by default (`showInDock = false
 - Branch from an up-to-date `main` as `task/<issue>-<slug>` (for example `task/3-agents-md`). One branch and one PR per work item. Never push directly to `main`.
 - PR body includes goal, changes, `Risk: routine` or `Risk: owner-required`, checks/evidence (every command with its result; skipped checks as `not run — <reason>`), and risks/follow-ups.
 - Review and QA happen before merge. Merge policy is **risk-based under lead authority**: routine PRs may be merged by the lead after review/QA and checks pass; owner-required PRs, including changes to repository rules such as `AGENTS.md`, security, dependencies, CI, or broad changes, wait for Cem's explicit approval. Developers, reviewers, and QA never merge or force-push shared branches.
-- Manual CI only: agents never add, change, or trigger CI on their own. An owner-requested workflow uses `workflow_dispatch` only (no `push`/`pull_request` triggers). No CI workflow exists yet.
+- Manual CI only: agents never add, change, or trigger CI on their own. The manual `.github/workflows/manual-build-test.yml` workflow uses `workflow_dispatch` only (no `push`/`pull_request` triggers) and runs build + unit tests, always uploading logs and test results as artifacts. Trigger it only on explicit owner request from the GitHub **Actions** tab (**Manual Build and Test** → **Run workflow**) or with `gh workflow run manual-build-test.yml`; local `make test` and `make build` remain primary.
 
 ## Release rules
 

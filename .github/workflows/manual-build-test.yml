@@ -1,0 +1,90 @@
+name: Manual Build and Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: Build configuration for the app build step
+        required: false
+        default: Debug
+        type: choice
+        options:
+          - Debug
+          - Release
+
+permissions:
+  contents: read
+
+concurrency:
+  group: manual-build-test-${{ github.ref }}-${{ inputs.configuration || 'Debug' }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    name: Build and test (manual)
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      CONFIGURATION: ${{ inputs.configuration || 'Debug' }}
+      LOG_DIR: ${{ runner.temp }}/ci-logs
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Select pinned Xcode 26.6
+        run: |
+          XCODE_APP="/Applications/Xcode_26.6.app"
+          if [ ! -d "$XCODE_APP" ]; then
+            echo "::error::Pinned Xcode not found at $XCODE_APP. Available Xcode apps:"
+            ls -d /Applications/Xcode*.app
+            exit 1
+          fi
+          sudo xcode-select --switch "$XCODE_APP/Contents/Developer"
+          mkdir -p "$LOG_DIR"
+          xcodebuild -version | tee "$LOG_DIR/xcode-version.log"
+
+      - name: Run unit tests
+        run: |
+          set -o pipefail
+          rm -rf "$LOG_DIR/TestResults.xcresult"
+          xcodebuild test \
+            -project DeyeMacOS.xcodeproj \
+            -scheme DeyeMacOS \
+            -destination 'platform=macOS' \
+            -configuration Debug \
+            -derivedDataPath .build/DerivedData \
+            -resultBundlePath "$LOG_DIR/TestResults.xcresult" \
+            -quiet 2>&1 | tee "$LOG_DIR/test.log"
+
+      - name: Build app
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project DeyeMacOS.xcodeproj \
+            -scheme DeyeMacOS \
+            -destination 'platform=macOS' \
+            -configuration "$CONFIGURATION" \
+            -derivedDataPath .build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            -quiet 2>&1 | tee "$LOG_DIR/build.log"
+
+      - name: Show failure log tails
+        if: failure()
+        run: |
+          for log in "$LOG_DIR/test.log" "$LOG_DIR/build.log"; do
+            if [ -f "$log" ]; then
+              echo "::group::Tail of $(basename "$log")"
+              tail -n 200 "$log"
+              echo "::endgroup::"
+            fi
+          done
+
+      - name: Upload logs and test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: manual-build-test-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.LOG_DIR }}/
+          if-no-files-found: warn
+          retention-days: 14
