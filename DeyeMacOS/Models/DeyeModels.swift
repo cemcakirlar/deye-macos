@@ -25,6 +25,17 @@ public struct TokenResponse: Codable, Sendable {
     public let refreshToken: String?
 }
 
+/// A cleaned access token plus its lifetime in seconds, parsed from `TokenResponse.expiresIn`.
+public struct AccessToken: Equatable, Sendable {
+    public let value: String
+    public let expiresIn: TimeInterval?
+
+    public init(value: String, expiresIn: TimeInterval? = nil) {
+        self.value = value
+        self.expiresIn = expiresIn
+    }
+}
+
 public struct StationListRequest: Codable, Sendable {
     public let page: Int
     public let size: Int

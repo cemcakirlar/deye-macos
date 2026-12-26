@@ -85,10 +85,11 @@ public final class AppState: ObservableObject {
 
     // MARK: - Private State
 
-    private var cachedToken: String?
     private var refreshTimer: AnyCancellable?
-    private let userDefaults = UserDefaults.standard
-    private let credentialStore = CredentialStore.shared
+    private let api: DeyeAPIClient
+    private let userDefaults: UserDefaults
+    private let credentialStore: CredentialStore
+    private let tokenCoordinator: TokenCoordinator
 
     // Keys for UserDefaults
     private enum Keys {
@@ -98,7 +99,21 @@ public final class AppState: ObservableObject {
 
     // MARK: - Initializer
 
-    public init() {
+    public init(
+        api: DeyeAPIClient = DeyeAPI.shared,
+        credentialStore: CredentialStore = .shared,
+        userDefaults: UserDefaults = .standard,
+        now: @escaping () -> Date = Date.init
+    ) {
+        self.api = api
+        self.credentialStore = credentialStore
+        self.userDefaults = userDefaults
+        self.tokenCoordinator = TokenCoordinator(
+            api: api,
+            credentialStore: credentialStore,
+            defaults: userDefaults,
+            now: now
+        )
         config = AppConfig.load()
         syncOpenAtLoginFromSystem()
         loadStoredConfiguration()
@@ -123,7 +138,7 @@ public final class AppState: ObservableObject {
         do {
             let savedSecret = try credentialStore.get(.appSecret) ?? ""
             let savedPassword = try credentialStore.get(.password) ?? ""
-            self.cachedToken = try credentialStore.get(.accessToken)
+            try tokenCoordinator.restoreFromStorage()
             self.credentials = Credentials(
                 appId: config.appId,
                 appSecret: savedSecret,
@@ -131,7 +146,7 @@ public final class AppState: ObservableObject {
                 password: savedPassword
             )
         } catch {
-            self.cachedToken = nil
+            tokenCoordinator.reset()
             self.credentials = Credentials(
                 appId: config.appId,
                 appSecret: "",
@@ -159,8 +174,9 @@ public final class AppState: ObservableObject {
         }
 
         let center = config.selectedDataCenter
+        let api = self.api
         Task {
-            await DeyeAPI.shared.setDataCenter(center)
+            await api.setDataCenter(center)
         }
 
         self.isLoggedIn = credentials.isValid
@@ -210,8 +226,9 @@ public final class AppState: ObservableObject {
     public func setDataCenter(_ dataCenter: DeyeDataCenter) {
         config.selectedDataCenter = dataCenter
         config.save()
+        let api = self.api
         Task {
-            await DeyeAPI.shared.setDataCenter(dataCenter)
+            await api.setDataCenter(dataCenter)
         }
     }
 
@@ -275,7 +292,7 @@ public final class AppState: ObservableObject {
         self.errorMessage = nil
 
         do {
-            let token = try await DeyeAPI.shared.fetchToken(
+            let token = try await api.fetchToken(
                 appId: credentials.appId,
                 appSecret: credentials.appSecret,
                 emailOrUsername: credentials.emailOrUsername,
@@ -284,14 +301,14 @@ public final class AppState: ObservableObject {
             )
             self.setDataCenter(targetCenter)
             do {
-                try credentialStore.save(token, for: .accessToken)
+                try tokenCoordinator.adopt(token)
                 try saveCredentials(credentials)
             } catch {
+                tokenCoordinator.reset()
                 self.errorMessage = "Kimlik bilgileri Keychain'e kaydedilemedi: \(error.localizedDescription)"
                 self.isLoading = false
                 return
             }
-            self.cachedToken = token
             self.isLoggedIn = true
 
             await refresh()
@@ -304,7 +321,7 @@ public final class AppState: ObservableObject {
 
     public func logout() {
         self.isLoggedIn = false
-        self.cachedToken = nil
+        tokenCoordinator.reset()
         self.snapshot = nil
         self.stations = []
         self.stationSnapshots = [:]
@@ -341,11 +358,18 @@ public final class AppState: ObservableObject {
         self.isLoading = true
         self.errorMessage = nil
 
-        do {
-            let token = try await getOrRefreshToken()
+        let credentials = self.credentials
+        let targetBaseURL = selectedDataCenter.resolvedURL
+        let api = self.api
 
+        do {
             // Always fetch stations list so we know all available stations in account
-            let fetchedStations = try await DeyeAPI.shared.listStations(token: token)
+            let fetchedStations = try await tokenCoordinator.performAuthenticated(
+                credentials: credentials,
+                targetBaseURL: targetBaseURL
+            ) { token in
+                try await api.listStations(token: token)
+            }
             self.stations = fetchedStations
             if let encoded = try? JSONEncoder().encode(fetchedStations) {
                 userDefaults.set(encoded, forKey: Keys.cachedStations)
@@ -369,14 +393,12 @@ public final class AppState: ObservableObject {
                 return
             }
 
-            // Fetch station telemetry with automatic retry on 401
-            let latest: StationLatestResponse
-            do {
-                latest = try await DeyeAPI.shared.fetchStationLatest(token: token, stationId: stationId)
-            } catch DeyeAPIError.unauthorized {
-                // Re-fetch token and retry once
-                let freshToken = try await obtainFreshToken()
-                latest = try await DeyeAPI.shared.fetchStationLatest(token: freshToken, stationId: stationId)
+            // Fetching telemetry refreshes the token once and retries on 401
+            let latest = try await tokenCoordinator.performAuthenticated(
+                credentials: credentials,
+                targetBaseURL: targetBaseURL
+            ) { token in
+                try await api.fetchStationLatest(token: token, stationId: stationId)
             }
 
             let normalizedLastUpdate = DeyeAPI.normalizeEpoch(latest.lastUpdateTime)
@@ -402,30 +424,14 @@ public final class AppState: ObservableObject {
             if let encoded = try? JSONEncoder().encode(newSnapshot) {
                 userDefaults.set(encoded, forKey: Keys.cachedSnapshot)
             }
+        } catch let error as SessionAuthError {
+            self.errorMessage = error.localizedDescription
+            self.isLoggedIn = false
+            self.needsStationSelection = false
         } catch {
             self.errorMessage = error.localizedDescription
         }
 
         self.isLoading = false
-    }
-
-    private func getOrRefreshToken() async throws -> String {
-        if let token = cachedToken, !token.isEmpty {
-            return token
-        }
-        return try await obtainFreshToken()
-    }
-
-    private func obtainFreshToken() async throws -> String {
-        let token = try await DeyeAPI.shared.fetchToken(
-            appId: credentials.appId,
-            appSecret: credentials.appSecret,
-            emailOrUsername: credentials.emailOrUsername,
-            rawPassword: credentials.password,
-            targetBaseURL: selectedDataCenter.resolvedURL
-        )
-        try credentialStore.save(token, for: .accessToken)
-        self.cachedToken = token
-        return token
     }
 }
