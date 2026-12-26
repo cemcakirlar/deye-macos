@@ -1,0 +1,86 @@
+# AGENTS.md
+
+Repo-specific rules for agents and contributors working on **Deye Solar Monitor** (`deye-macos`).
+
+## Project overview
+
+Native macOS menu-bar-first SwiftUI app for monitoring Deye solar inverters and home batteries through the DeyeCloud Open API. The Xcode project (`DeyeMacOS.xcodeproj`) is the build source of truth.
+
+Architecture map:
+
+| Path | Responsibility |
+|---|---|
+| `DeyeMacOS/App/DeyeMacOSApp.swift` | Entry point (`AppDelegate` + `@main` app). Sets Dock visibility before launch and declares the main `Window` (`id: "main"`), `MenuBarExtra` (`.window` style), and `Settings` scene. |
+| `DeyeMacOS/App/AppState.swift` | `@MainActor` `ObservableObject`: session/login state, polling timer, station selection, snapshot cache, config accessors, login/logout/refresh. |
+| `DeyeMacOS/Models/` | `AppConfig` (persisted settings, legacy threshold migration), `DeyeModels` (API DTOs, credentials, menu-bar modes, data centers), `StationSnapshot` (normalized telemetry, threshold helpers, staleness). |
+| `DeyeMacOS/Services/` | `DeyeAPI` (actor `URLSession` client), `CredentialStore` (current credential storage), `CryptoHelper` (SHA-256 hex), `WindowManager` (main window lifecycle), `LaunchIntegration` (Dock policy and login item), `Formatters`. |
+| `DeyeMacOS/Services/WindowManager.swift` | Owns the main window: closing hides it (`orderOut`), reopening shows it, startup visibility follows `showMainWindowOnLaunch`; app stays alive with no visible windows. |
+| `DeyeMacOS/Views/` | `MainDashboardView`, `MenuBarLabelView`, `MenuBarPopoverView`, `LoginView`, `StationPickerView`, `SettingsView`. |
+| `DeyeMacOS/Views/Components/` | `EnergyCard`, `BatterySOCView`, `PowerFlowDiagram`. |
+| `DeyeMacOS/Resources/` | `Info.plist`, `DeyeMacOS.entitlements`, `Assets.xcassets`. |
+
+Menu-bar-first behavior: the Dock icon is hidden by default (`showInDock = false`, activation policy `.accessory`); the main dashboard window is opt-in at launch.
+
+## Build and toolchain
+
+- Xcode project: `DeyeMacOS.xcodeproj` (scheme `DeyeMacOS`), deployment target macOS 14.0+, `SWIFT_VERSION = 5.0` (Swift 5 language mode).
+- `Package.swift` is a secondary SPM executable target only (it excludes `Resources/`); do not treat it as replacing the Xcode build.
+- Run commands from the repo root. The `Makefile` wraps scripts in `scripts/`:
+
+| Command | Action |
+|---|---|
+| `make build` | Compile Debug configuration (`scripts/build.sh --debug`). |
+| `make release` | Compile Release configuration (`scripts/build.sh --release`). |
+| `make run` / `make run-fg` | Build Debug and launch in background / run in foreground with console output. |
+| `make stop` | Terminate the running app. |
+| `make clean` | Remove `.build/DerivedData`. |
+| `make logs` | Stream unified logs for `DeyeMacOS`. |
+| `make package` | Release build plus zipped app and `.sha256` under `dist/`. |
+| `make install` | Release build, install to `/Applications` (falls back to `~/Applications`), ad-hoc sign, launch. |
+| `make help` | Default goal; list commands. |
+| `make release-patch` / `release-minor` / `release-major` | Release with SemVer bump. |
+| `make release-publish VERSION=x.y.z` | Release a specific version (defaults to patch when `VERSION` is unset). |
+| `make release-dry-run` | Simulate the release cycle without permanent changes. |
+
+- Build output: `.build/DerivedData/Build/Products/<Config>/DeyeMacOS.app`.
+- **Tests:** there is no automated test target yet. Once the test target lands (#4), document and run its test command here.
+- **CI:** no automated checks or CI workflow exist yet. CI is manual-only (see Workflow).
+
+## Conventions
+
+- `AppState` is `@MainActor`; keep UI state changes on the main actor.
+- Threshold sign conventions:
+  - Grid/wire power: **positive = import/buying**, **negative = export/selling**.
+  - Battery power: **positive = discharge**, **negative = charge**; `chargePowerW` and `dischargePowerW` are positive magnitudes.
+  - Thresholds are positive deadbands: values between import/export or charge/discharge thresholds are treated as balanced/idle (`0 W`).
+- User-facing UI strings are **Turkish**; documentation, new/edited code comments, and commit messages are **English**.
+- Use **Conventional Commits** (`feat:`, `fix:`, `refactor:`, `docs:`, `chore:`, `perf:`, `test:`, etc.); `scripts/release.sh` parses them to build the changelog.
+- Persist user settings through `AppConfig`; store credentials only through `CredentialStore`.
+
+## Security guardrails
+
+- Never commit credentials, tokens, keys, or secrets, and never print or paste them into logs, issues, PRs, or chat.
+- Credentials (app secret, password, access token) are currently stored via `CredentialStore` in plaintext `UserDefaults` (sandbox container, keys prefixed `deye_cred_`). Keychain migration is tracked separately; do not add another secret store in the meantime.
+- App Sandbox with `com.apple.security.network.client` is intentional. Do not weaken, remove, or broaden entitlements or permissions without explicit owner approval.
+- Custom data-center endpoints must use **HTTPS**. URL validation is tracked separately; do not introduce plain HTTP or non-TLS endpoints.
+
+## Workflow
+
+- Open or reference an issue first for non-trivial work, and wait for owner/lead approval before implementing.
+- Branch from an up-to-date `main` as `task/<issue>-<slug>` (for example `task/3-agents-md`). One branch and one PR per work item. Never push directly to `main`.
+- PR body includes goal, changes, `Risk: routine` or `Risk: owner-required`, checks/evidence (every command with its result; skipped checks as `not run — <reason>`), and risks/follow-ups.
+- Review and QA happen before merge. Merge policy is **risk-based under lead authority**: routine PRs may be merged by the lead after review/QA and checks pass; owner-required PRs, including changes to repository rules such as `AGENTS.md`, security, dependencies, CI, or broad changes, wait for Cem's explicit approval. Developers, reviewers, and QA never merge or force-push shared branches.
+- Manual CI only: agents never add, change, or trigger CI on their own. An owner-requested workflow uses `workflow_dispatch` only (no `push`/`pull_request` triggers). No CI workflow exists yet.
+
+## Release rules
+
+- Default release is **patch**. Use minor or major only when Cem explicitly asks.
+- The release flow (`scripts/release.sh`) updates `MARKETING_VERSION`/`CURRENT_PROJECT_VERSION` in `project.pbxproj`, prepends categorized release notes to `CHANGELOG.md`, commits `chore(release): vX.Y.Z`, creates annotated tag `vX.Y.Z`, pushes, and publishes a GitHub Release with zip and checksum via `gh`.
+- Changelog/tag discipline: follow Keep a Changelog + Conventional Commits, one annotated tag per release, and **never force-push or rewrite release tags**. Releases are owner-driven; run release commands only on explicit Cem request.
+- Use `make release-dry-run` to simulate without mutations.
+
+## Known pitfalls
+
+- `scripts/build.sh` pipes `xcodebuild` through `grep ... || true` and can report success from a stale `.app` bundle; `scripts/release.sh` can hide commit failures and force-pushes tags. Tracked in #5.
+- Derived grid/battery power-flow and threshold logic is duplicated across `MainDashboardView`, `MenuBarPopoverView`, `MenuBarLabelView`, `PowerFlowDiagram`, and `SettingsView`; update all surfaces together until centralized in #7.
+- `README.md` has drifted from the code (#11): it claims Swift 6 while the project uses Swift 5 language mode, lists a 50 W grid import default while `AppConfig` defaults to 150 W, and overstates credential storage security. Verify against `project.pbxproj` and source.
