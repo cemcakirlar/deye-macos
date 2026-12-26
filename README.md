@@ -189,18 +189,29 @@ This automated installation:
 
 ### 3. Installing from GitHub Releases (macOS Gatekeeper)
 
-When downloading the `.zip` archive via a web browser from [GitHub Releases](https://github.com/cemcakirlar/deye-macos/releases), macOS attaches a `com.apple.quarantine` attribute. Because this is an open-source community app built without an Apple Developer ID ($99/year fee), macOS displays:
+**Signing status:** Release archives are **ad-hoc signed** and **not notarized** by Apple, because this open-source project does not have a paid Apple Developer ID. macOS therefore cannot verify the app automatically, and Gatekeeper shows a warning the first time you open a downloaded copy:
 > *“Deye Solar Monitor” Not Opened — Apple could not verify “Deye Solar Monitor” is free of malware...*
 
-**To open the app immediately:**
-- **Option A (Fastest - Terminal):** Run this one-time command:
-  ```bash
-  xattr -cr "/Applications/Deye Solar Monitor.app"
-  ```
-- **Option B (macOS GUI):**
-  1. Open **System Settings** ➔ **Privacy & Security**.
-  2. Scroll down to the **Security** section.
-  3. Click **Open Anyway** next to the *"Deye Solar Monitor"* notice and confirm.
+**Install only from this repository's [GitHub Releases](https://github.com/cemcakirlar/deye-macos/releases)** and check the download before opening it:
+
+1. Download both `Deye-Solar-Monitor-vX.Y.Z-macOS.zip` and `Deye-Solar-Monitor-vX.Y.Z-macOS.zip.sha256` from the same release (replace `vX.Y.Z` with the release version you downloaded).
+2. Verify the checksum in Terminal from the folder where you downloaded them:
+   ```bash
+   shasum -a 256 -c Deye-Solar-Monitor-vX.Y.Z-macOS.zip.sha256
+   ```
+   The command must print `Deye-Solar-Monitor-vX.Y.Z-macOS.zip: OK`. If it reports a failure, do not open the app; delete the download and download it again from the release page.
+3. Unzip the archive and move `Deye Solar Monitor.app` to `/Applications`.
+
+**Open the app the first time (recommended macOS route):**
+
+1. Try to open **Deye Solar Monitor** from `/Applications`. macOS blocks the launch and shows the warning above.
+2. Open **System Settings** ➔ **Privacy & Security**.
+3. Scroll down to the **Security** section and click **Open Anyway** next to the message about *"Deye Solar Monitor"*. Authenticate with Touch ID or your password and confirm.
+4. macOS remembers the approval; later launches open normally.
+
+If you do not see **Open Anyway**, opening the app once (step 1) makes the message appear. If the setting is locked, click the lock icon and authenticate first.
+
+**Do not disable Gatekeeper or strip the download quarantine flag** to get past the warning. **Open Anyway** allows only this app after your confirmation, whereas turning off Gatekeeper or clearing quarantine weakens protection for everything else you download.
 
 ---
 

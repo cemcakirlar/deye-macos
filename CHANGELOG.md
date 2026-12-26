@@ -3,7 +3,7 @@
 All notable changes to the Deye Solar Monitor for macOS project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-> **macOS Gatekeeper note:** Because this open-source build is distributed outside the Mac App Store without a paid Apple Developer ID, macOS Gatekeeper may show a warning on first launch after downloading from GitHub Releases. See [Installing from GitHub Releases (macOS Gatekeeper)](README.md#3-installing-from-github-releases-macos-gatekeeper) in the README for the one-time `xattr -cr` command and the **System Settings ➔ Privacy & Security ➔ Open Anyway** alternative.
+> **macOS Gatekeeper note:** Because this open-source build is distributed outside the Mac App Store without a paid Apple Developer ID, release archives are ad-hoc signed and not notarized, so macOS Gatekeeper may show a warning on first launch after downloading from GitHub Releases. See [Installing from GitHub Releases (macOS Gatekeeper)](README.md#3-installing-from-github-releases-macos-gatekeeper) in the README for how to verify the SHA-256 checksum and open the app with **System Settings ➔ Privacy & Security ➔ Open Anyway**.
 
 ## [v1.0.4] - 2026-09-26
 
