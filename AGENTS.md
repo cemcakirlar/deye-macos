@@ -64,6 +64,12 @@ Menu-bar-first behavior: the Dock icon is hidden by default (`showInDock = false
 - App Sandbox with `com.apple.security.network.client` is intentional. Do not weaken, remove, or broaden entitlements or permissions without explicit owner approval.
 - Custom data-center endpoints must use **HTTPS**. URL validation is tracked separately; do not introduce plain HTTP or non-TLS endpoints.
 
+## Signing & distribution
+
+- **Current path: ad-hoc signing.** Release archives are ad-hoc signed (`codesign --sign -`) and not notarized because the project does not have a paid Apple Developer ID. Homebrew cask distribution is not chosen; releases are published only on GitHub Releases.
+- **Developer ID / notarization is a future owner decision** with an annual Apple fee. If chosen later, signing keys and secrets must live in CI secrets or the local macOS keychain, never in the repository, build logs, or release notes; update `scripts/package.sh` and `scripts/release.sh` as part of that change.
+- **User-facing guidance:** keep the README Gatekeeper section honest and point users to verify the SHA-256 checksum and open the app with **System Settings ➔ Privacy & Security ➔ Open Anyway**. Never put quarantine-clearing commands in the README or generated release notes.
+
 ## Workflow
 
 - Open or reference an issue first for non-trivial work, and wait for owner/lead approval before implementing.
@@ -84,4 +90,3 @@ Menu-bar-first behavior: the Dock icon is hidden by default (`showInDock = false
 - `scripts/build.sh` pipes `xcodebuild` through `grep ... || true` and can report success from a stale `.app` bundle; `scripts/release.sh` can hide commit failures and force-pushes tags. Tracked in #5.
 - Derived grid/battery power-flow and threshold logic is duplicated across `MainDashboardView`, `MenuBarPopoverView`, `MenuBarLabelView`, `PowerFlowDiagram`, and `SettingsView`; update all surfaces together until centralized in #7.
 - Keychain and ad-hoc signing: the data-protection keychain (`kSecUseDataProtectionKeychain`) needs restricted `keychain-access-groups` / application-identifier entitlements authorized by a provisioning profile; ad-hoc signed builds get `errSecMissingEntitlement` (and adding the entitlement ad-hoc kills the process). The data-protection-only `kSecAttrAccessible*` attributes are ignored by the file-based keychain, so do not set or claim them there. The file-based keychain's item ACL is bound to the creating binary's cdhash, so a rebuild with a new cdhash cannot read older items (`errSecAuthFailed`). `SystemKeychainBackend` disables user interaction so this never turns into recurring system password prompts; the app surfaces an error and asks for a fresh sign-in. Saving fresh credentials over an unreadable item skips the unusable backup and replaces it (delete + re-add), so re-login works. Login persists across relaunches of the same build; prompt-free persistence across rebuilds/updates requires Developer ID signing (or provisioning-authorized keychain entitlements, which requires owner approval). Do not "fix" this by adding entitlements or signing identities on your own.
-- `README.md` has drifted from the code (#11): it claims Swift 6 while the project uses Swift 5 language mode and lists a 50 W grid import default while `AppConfig` defaults to 150 W. Verify against `project.pbxproj` and source.
